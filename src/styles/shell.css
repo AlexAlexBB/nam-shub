@@ -1,0 +1,297 @@
+/* The app frame. Transport across the top, pad grid and inspector in the
+   middle, effects rack and sequencer drawer stacked at the bottom. The frame is
+   exactly one viewport tall and never scrolls; the grid, the inspector and the
+   rack scroll inside it (hence the min-height/min-width: 0 guards, which stop
+   grid children from refusing to shrink below their content).
+
+   The rack is a shell row on a desktop and a bottom sheet on a phone; see the
+   desktop section below for why, and for the height budget that keeps the pad
+   grid readable with everything open at once. Tokens come from base.css. */
+
+/*
+ * `minmax(0, 1fr)`, not the implicit `auto` column. An `auto` track takes its
+ * minimum from the min-content width of its widest item, so one wide descendant
+ * anywhere in the shell stretches the track past the viewport and every row with
+ * it: the header, the pad grid and the drawer all grow together and the page
+ * pans sideways. The sequencer lane matrix is exactly that descendant: sixteen
+ * steps behind a 7.5rem lane head is ~574 px, and it must scroll inside itself
+ * rather than widen the instrument around it.
+ */
+.app {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto 1fr auto;
+  height: 100dvh;
+  background: var(--bg);
+}
+
+.app__transport {
+  min-width: 0;
+  border-bottom: 1px solid var(--grid-line);
+}
+
+.app__main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 320px);
+  min-width: 0;
+  min-height: 0;
+}
+
+.app__grid {
+  padding: 12px;
+  min-width: 0;
+  overflow-y: auto;
+  /* Nothing may scroll the page sideways; wide content scrolls inside its own
+     container (the sequencer lanes) instead. */
+  overflow-x: hidden;
+}
+
+.app__inspector {
+  border-left: 1px solid var(--grid-line);
+  overflow-y: auto;
+}
+
+/* In normal flow, so it never covers the grid. It does not outrank the phone
+   sheets: the inspector sheet (z 24) and the effects rack (z 30) both come up
+   over it, the expanded inspector far enough to cover the handle. That is the
+   intended phone model; see the phone section for what recovers the handle,
+   and for the lane list's own reservation under the collapsed strip. */
+.app__seq {
+  position: relative;
+  z-index: 22;
+  /* The drawer's lane matrix is the widest thing in the shell. It scrolls on its
+     own (seq.css), and this stops its width being handed back up to the row. */
+  min-width: 0;
+  border-top: 1px solid var(--grid-line);
+  background: var(--panel);
+}
+
+/*
+ * An open drawer takes its height from the grid. The 64 px row floor is right
+ * when the grid has the screen to itself, but with the drawer up on a short
+ * viewport it pushes the fourth row out of sight, and a row you have to scroll
+ * to find is worse than a shorter one you can see. A floor, not a fixed height:
+ * the rows still stretch whenever the room is there.
+ */
+.app:has(.seq--open) .pad-grid {
+  grid-auto-rows: minmax(44px, 1fr);
+}
+.app:has(.seq--open) .pad {
+  min-height: 44px;
+}
+
+/* Effects rack: a bottom sheet above the shell, below the CRT glass (z 40).
+   This is the phone shape and the fallback; a desktop turns it into a shell row
+   below. */
+.app__fx {
+  position: fixed;
+  inset: auto 0 0 0;
+  max-height: 60dvh;
+  overflow-y: auto;
+  background: var(--panel);
+  border-top: 1px solid var(--grid-line);
+  z-index: 30;
+}
+
+/* Desktop: the rack is a row, not a sheet.
+
+   The rack and the drawer can be open together. A rack that lay across the
+   bottom 60dvh as a fixed sheet would bury the drawer and most of the grid, so
+   the rack has to take room rather than take cover: in flow it pushes the grid
+   up instead of hiding it, exactly as the drawer does.
+
+   DOM order is main, rack, drawer (index.html is ordered so Tab and screen
+   readers reach the rack before the drawer below it), and the rack belongs
+   above the drawer: the drawer is furniture at the very bottom of the
+   instrument, the rack is the thing you just opened. The explicit rows agree
+   with that DOM order and pin it if the DOM ever moves.
+
+   The height budget. The band this query opens is 461px tall at the bottom and
+   unbounded at the top, and the budget has to hold across all of it. The parts
+   that do not scale are the header (~57px, and ~90px while the AUDIO SUSPENDED
+   banner is taking a row of its own, see transport.css), the drawer minus its
+   lane list (~95px of handle, borders, padding and control row), and the
+   grid's own 24px of padding. Pads floor at 64px normally and at 44px with the
+   drawer open (above), 10px apart.
+
+   Both the lane list and the rack have to scale with the viewport. Sizing only
+   the rack would leave the drawer a fixed ~327px block, and below ~767px tall
+   the grid would run out: 720px tall gives one row, 640 a 14px slit, and
+   anything under ~685 nothing at all, on a maximized 1366x768 laptop.
+
+   Both caps are `clamp(floor, calc(SLOPE - OFFSET), ceiling)`: the offset
+   makes them give ground faster than the viewport shrinks, so the grid keeps
+   rows instead of the panels keeping pixels. The sums below are for the worst
+   case, with the banner up, counting 44px rows:
+
+              lanes  rack   grid   rows
+     1080px     232   340    299     4    (both capped; everything fits)
+      900px     210   290    191     3    (the reference viewport)
+      768px     170   237    151     2    (maximized 1366x768)
+      640px     132   186    113     2
+      461px      78   120     54     1    (the floor of the band; never zero.
+                                          The 64px lane floor never binds: it
+                                          would need a viewport under 414px,
+                                          and the query opens at 461)
+
+   Above ~1025px tall both hit their ceilings and every further pixel goes to
+   the grid. The rack's other cap, the one for a collapsed drawer, has no fixed
+   block beside it and needs no offset. shellLayout.test.ts redoes every one of
+   these rows against the values parsed out of this file. */
+
+@media (min-width: 761px) and (min-height: 461px) {
+  .app {
+    grid-template-rows: auto 1fr auto auto;
+    /* The drawer's whole variable part, and so part of the shell's budget
+       rather than the drawer's own business. seq.css reads it through this var
+       and keeps its own value for the viewports this query does not cover. */
+    --seq-lanes-max: clamp(64px, calc(30dvh - 60px), 232px);
+  }
+  .app__transport {
+    grid-row: 1;
+  }
+  .app__main {
+    grid-row: 2;
+  }
+  .app__fx {
+    grid-row: 3;
+  }
+  .app__seq {
+    grid-row: 4;
+  }
+
+  .app__fx {
+    /* Relative, not static: still in flow and still layered over the drawer's
+       own z-index, so a shadow or an outline at the seam falls the right way. */
+    position: relative;
+    inset: auto;
+    z-index: 23;
+    /* A scroll container's automatic minimum is zero, so the auto row it sits
+       in is `min(content, this)`: the rack shrink-wraps when it is short and
+       scrolls inside itself when it is not. */
+    max-height: min(52dvh, 520px);
+  }
+
+  /* Both open: the rack gives back the room the drawer is using, and gives it
+     back faster the shorter the screen gets. */
+  .app:has(.seq--open) .app__fx {
+    max-height: clamp(120px, calc(40dvh - 70px), 340px);
+  }
+}
+
+/* Phone.
+
+   One column, and the inspector leaves the flow entirely: at 390 px there is
+   no room for a rail beside a playable grid. It becomes a dismissible bottom
+   sheet in three states, driven by two classes Inspector.applySheet writes onto
+   this element:
+
+     (no class)            nothing selected: gone, the grid has the screen
+     .is-selected          collapsed to a title strip, one tap from open
+     .is-selected.is-open  the editor, up to 56dvh of it
+
+   The middle state is the one that matters. A sheet that vanishes on dismiss
+   has no way back for a pad that is already selected: re-tapping it changes
+   nothing, so the store never emits and nothing reopens. The strip is the way
+   back, and it keeps the pad you are editing named on screen.
+
+   Three things share the bottom of a phone, and the model is one floor with
+   two sheets over it:
+
+   - The drawer is the floor. It stays a shell row, and it is open from boot.
+   - The inspector sheet and the FX rack both come up over it. A sheet that
+     stood down for the drawer would make tapping a pad do nothing at all on a
+     phone, since the drawer opens with the app.
+   - Neither sheet clears the open drawer, and neither is meant to. The sheet's
+     bottom offset is one handle-height, which keeps the handle clear when the
+     drawer is collapsed underneath it. Open, the drawer is taller than that
+     offset, so:
+
+       - the expanded sheet covers the handle outright. Accepted: the sheet's
+         own header is sticky and its close button is the first thing under
+         your thumb, so the handle is one tap away in every state. Chasing it
+         with a dynamic offset would mean the sheet moving as lanes are added.
+       - the collapsed strip lands on the lane list (the bottom of the drawer,
+         not the top) and parks over about two lanes of it. That is not
+         acceptable, because those lanes become unreachable rather than merely
+         hidden, so the lane list reserves the strip inside its own scroll range
+         (below). Reserving space is the fix; moving the sheet is not.
+
+   The grid reservation below is the same idea one row up, and it is scoped to
+   a collapsed drawer: that is the only state where the strip overlaps the grid
+   at all. With the drawer open the drawer is between them.
+
+   The rack stays a fixed sheet here rather than becoming the shell row it is
+   on a desktop: at 390px wide its sections fall into two columns four rows
+   deep, and there is no arrangement where it and the drawer and a playable
+   grid all fit. Its close button is the way back, and the drawer is untouched
+   underneath. */
+
+@media (max-width: 760px) {
+  .app__main {
+    grid-template-columns: 1fr;
+  }
+
+  /* The handle keeps clear of the home indicator in both drawer states, so the
+     padding goes here rather than on the body that only exists when open. */
+  .app__seq {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  .app__grid {
+    padding: 10px 10px 16px;
+  }
+  /* Room for the collapsed strip, so the last row of pads can still be
+     scrolled out from under it. Only while there is a strip, and only while the
+     drawer is collapsed: that is the one state where the strip reaches past
+     the drawer and onto the grid. */
+  .app:has(.app__inspector.is-selected):not(:has(.seq--open)) .app__grid {
+    padding-bottom: calc(var(--insp-strip-h) + 10px);
+  }
+
+  /* The same reservation one row down, for an open drawer, which is the common
+     state. `handle + strip` is the top edge of the strip measured from the
+     bottom of the screen; the lane list already sits 0.6rem above that bottom
+     (.seq__body's padding), so this over-reserves by those few pixels rather
+     than leaving the last lane half-covered. The safe-area inset cancels:
+     .app__seq carries it, so it lifts the list and the strip alike. */
+  .app:has(.app__inspector.is-selected) .seq__lanes {
+    padding-bottom: calc(var(--seq-handle-h) + var(--insp-strip-h));
+  }
+
+  .app__inspector {
+    position: fixed;
+    /* Sitting on the handle rather than over it. */
+    inset: auto 0 calc(var(--seq-handle-h) + env(safe-area-inset-bottom)) 0;
+    max-height: 56dvh;
+    z-index: 24;
+    background: var(--panel);
+    border-top: 1px solid var(--phosphor-faint);
+    border-left: none;
+    box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.6);
+    transition: max-height 180ms ease;
+  }
+
+  /* Nothing selected: no sheet at all, and the grid has the whole screen. */
+  .app__inspector:not(.is-selected) {
+    display: none;
+  }
+
+  /* Collapsed: the header strip only, with the pad name and the way back in. */
+  .app__inspector.is-selected:not(.is-open) {
+    max-height: var(--insp-strip-h);
+    overflow: hidden;
+  }
+
+  .app__fx {
+    max-height: 62dvh;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  /* The sheet slides; under a reduced-motion preference it simply appears. */
+  @media (prefers-reduced-motion: reduce) {
+    .app__inspector {
+      transition: none;
+    }
+  }
+}

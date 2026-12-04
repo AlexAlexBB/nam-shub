@@ -1,0 +1,34 @@
+/* The eye scope at the top of the inspector rail. The canvas paints itself
+   (EyeScope.ts); this file only sizes the bezel: a ~180 px square that reads at
+   rail width (260-320 px) and shrinks with the rail when the inspector becomes
+   a bottom sheet. Tokens come from base.css. */
+
+.scope {
+  position: relative;
+  width: min(180px, 100%);
+  aspect-ratio: 1 / 1;
+  margin: 12px auto;
+  border: 1px solid var(--grid-line);
+  /* Matches the canvas clear colour so the bezel reads as one instrument. */
+  background: #070509;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 176, 0, 0.05),
+    0 0 18px rgba(255, 120, 0, 0.1);
+  overflow: hidden;
+}
+
+.scope__canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* The scope is decorative and 180 px tall. On a phone the inspector is a bottom
+   sheet with about 500 px to give, and a third of that is too much for an
+   ornament; the pad editor comes first. EyeScope sees the canvas has no box and
+   stops painting. */
+@media (max-width: 760px), (max-height: 520px) {
+  .scope {
+    display: none;
+  }
+}

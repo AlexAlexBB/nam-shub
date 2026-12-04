@@ -1,0 +1,359 @@
+/* The bottom sequencer drawer. Closed, it is a single 28 px handle strip; open,
+   it grows a control row and a lane matrix that scrolls in both axes
+   (horizontally when the step grid outruns the viewport, vertically past ~8
+   lanes) while the lane names stay pinned to the left edge. Tokens come from
+   base.css. */
+
+/*
+ * `min-width: 0` all the way down to `.seq__lanes`. A flex item's automatic
+ * minimum size is its min-content width, so without these the lane matrix's
+ * ~574 px hands itself up through the body, the drawer and the shell row, and
+ * the whole instrument is drawn wider than the screen. The matrix is meant to
+ * scroll inside `.seq__lanes`; these are what hold it there.
+ */
+.seq {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--panel);
+
+  /* The step column pitch, in one place. The cells, the ruler marks and the
+     drawer's own scroll arithmetic are all sized from these two, so widening a
+     cell for a thumb cannot leave the ruler pointing between columns. */
+  --seq-cell: 22px;
+  --seq-gap: 2px;
+}
+
+.seq__handle {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  height: var(--seq-handle-h);
+  padding: 0 0.6rem;
+  border: 0;
+  border-top: 1px solid var(--grid-line);
+  background: transparent;
+  color: var(--phosphor-dim);
+  font: inherit;
+  font-size: 0.62rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.seq__handle:hover {
+  color: var(--phosphor);
+}
+
+.seq__handle:focus-visible {
+  outline: 1px solid var(--phosphor);
+  outline-offset: -2px;
+}
+
+.seq__handle-title {
+  color: var(--phosphor);
+  text-shadow: var(--glow);
+}
+
+.seq__handle-summary {
+  flex: 1;
+  text-align: left;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* Tabular figures so the running step counter does not jitter the row. */
+.seq__handle-step {
+  font-variant-numeric: tabular-nums;
+  color: var(--phosphor);
+}
+
+.seq__handle-title::after {
+  content: ' ▴';
+}
+.seq--open .seq__handle-title::after {
+  content: ' ▾';
+}
+
+.seq__body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  min-width: 0;
+  padding: 0.5rem 0.6rem 0.6rem;
+  border-top: 1px solid var(--grid-line);
+}
+
+.seq__controls {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.seq__ctl--length .ctl-select__el,
+.seq__ctl--step .ctl-select__el {
+  width: 5.5rem;
+}
+.seq__ctl--add {
+  flex: 1;
+  min-width: 10rem;
+}
+
+.seq__empty {
+  margin: 0;
+  padding: 0.8rem 0;
+  color: var(--phosphor-faint);
+  font-size: 0.62rem;
+  letter-spacing: 0.12em;
+}
+
+/* Both axes scroll: steps can outrun the width, lanes the height (~8 rows).
+ *
+ * The cap is the drawer's whole variable part, so on a desktop it belongs to
+ * the shell's height budget rather than to the drawer: shell.css hands it down
+ * as `--seq-lanes-max`, sized so the pad grid keeps rows on a short screen with
+ * the effects rack open too. The 232px here is what every other viewport gets,
+ * and what this rule falls back to if that budget ever goes away. */
+.seq__lanes {
+  overflow-x: auto;
+  overflow-y: auto;
+  min-width: 0;
+  max-height: var(--seq-lanes-max, 232px);
+}
+
+.seq__lane {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 1px 0;
+  width: max-content;
+  min-width: 100%;
+}
+
+/* The bar numbers. Inside the lane list so they scroll horizontally with the
+   columns, and stuck to the top of it so they survive scrolling vertically
+   past a few lanes, the one position that keeps a 256-step matrix legible in
+   both axes at once. Same flex shape as a lane, so the two stay aligned. */
+.seq__ruler {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: flex-end;
+  gap: 0.5rem;
+  width: max-content;
+  min-width: 100%;
+  background: var(--panel);
+}
+
+/* Matches .seq__lane-head, which is pinned over the port's left edge.
+
+   `align-self: stretch` is load-bearing: the gutter has no content, and an
+   empty flex item under the ruler's `align-items: flex-end` computes to height
+   zero, so its background would paint nothing and the marks for scrolled-off
+   bars would show straight through the pinned lane-name column at any offset.
+   Stretching it does the masking the sticky position promises, and it does not
+   disturb the numbers, which are aligned by the track's own flex-end. */
+.seq__ruler-gutter {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  align-self: stretch;
+  width: 11rem;
+  flex: none;
+  padding-right: 0.4rem;
+  background: var(--panel);
+}
+
+.seq__ruler-track {
+  display: flex;
+  gap: var(--seq-gap);
+  flex: none;
+}
+
+/* One mark spans `--seq-mark-span` cells, using the same two tokens the cells
+   are sized from, so the numbers cannot drift off the columns they label. */
+.seq__ruler-mark {
+  width: calc(var(--seq-mark-span) * (var(--seq-cell) + var(--seq-gap)) - var(--seq-gap));
+  flex: none;
+  overflow: hidden;
+  border-left: 1px solid var(--grid-line);
+  padding-left: 3px;
+  color: var(--phosphor-faint);
+  font-size: 0.52rem;
+  line-height: 1.5;
+  letter-spacing: 0.06em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.seq__lane-head {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  width: 11rem;
+  flex: none;
+  padding-right: 0.4rem;
+  background: var(--panel);
+  font-size: 0.62rem;
+  letter-spacing: 0.08em;
+}
+
+.seq__lane-code {
+  color: var(--phosphor);
+  font-variant-numeric: tabular-nums;
+}
+
+.seq__lane-name {
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--phosphor-dim);
+  text-transform: uppercase;
+}
+
+/* A lane whose pad was cleared stays put, struck through, until removed. */
+.seq__lane--dead .seq__lane-code,
+.seq__lane--dead .seq__lane-name {
+  color: var(--phosphor-faint);
+  text-decoration: line-through;
+}
+
+.seq__lane--dead .seq__cell {
+  opacity: 0.55;
+}
+
+.seq__lane-remove {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 1px solid var(--grid-line);
+  background: transparent;
+  color: var(--phosphor-faint);
+  font: inherit;
+  font-size: 0.7rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.seq__lane-remove:hover,
+.seq__lane-remove:focus-visible {
+  border-color: var(--alert);
+  color: var(--alert);
+}
+/* The colour shift alone is a 1.16:1 change against the panel, invisible as a
+   focus indicator, so the button gets an outline as well. */
+.seq__lane-remove:focus-visible {
+  outline: 2px solid var(--phosphor);
+  outline-offset: 2px;
+}
+
+.seq__steps {
+  display: flex;
+  gap: var(--seq-gap);
+  flex: none;
+}
+
+.seq__cell {
+  width: var(--seq-cell);
+  height: var(--seq-cell);
+  flex: none;
+  padding: 0;
+  border: 1px solid var(--grid-line);
+  background: #0d0a04;
+  cursor: pointer;
+  /* Let a drag paint across cells instead of scrolling the lane area. */
+  touch-action: none;
+}
+
+/* Every fourth cell opens a beat group: a brighter left edge to count against. */
+.seq__cell--bar {
+  border-left: 2px solid var(--phosphor-faint);
+}
+
+/* ...and the real bar line, stronger, so the eye has two scales to count on.
+   Sixteen steps fit on a screen and need only one; 256 do not. */
+.seq__cell--barline {
+  border-left: 2px solid var(--phosphor-dim);
+}
+
+.seq__cell:hover {
+  border-color: var(--phosphor-dim);
+}
+
+.seq__cell:focus-visible {
+  outline: 1px solid var(--phosphor);
+  outline-offset: 1px;
+}
+
+.seq__cell--on {
+  background: var(--phosphor);
+  border-color: var(--phosphor-hot);
+  box-shadow: 0 0 8px rgba(255, 176, 0, 0.55);
+}
+
+/* The playhead column reads through both states, so it lands on the inset. */
+.seq__cell--head {
+  box-shadow: inset 0 0 0 2px var(--phosphor-hot);
+}
+
+.seq__cell--on.seq__cell--head {
+  background: var(--phosphor-hot);
+  box-shadow:
+    inset 0 0 0 2px var(--bg),
+    0 0 10px rgba(255, 208, 112, 0.8);
+}
+
+/* A landscape phone is 390 px tall in total. Left uncapped the lane list grows
+   until the drawer owns two thirds of the screen and the grid is a strip; the
+   list scrolls, so this costs visible lanes rather than reachable ones. */
+@media (max-height: 460px) {
+  .seq__lanes {
+    max-height: 30dvh;
+  }
+  .seq__body {
+    padding: 0.35rem 0.6rem 0.4rem;
+  }
+  .seq__controls {
+    gap: 0.45rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .seq__cell {
+    transition: none;
+  }
+}
+
+@media (max-width: 760px) {
+  .seq__lane-head,
+  .seq__ruler-gutter {
+    width: 7.5rem;
+  }
+  .seq__lanes {
+    max-height: 40dvh;
+  }
+  /* 26 px cell + 2 px gap = a 28 px pitch, so neighbouring steps stay far
+     enough apart to be hit individually with a thumb. The ruler is sized off
+     the same token, so it widens with them. */
+  .seq {
+    --seq-cell: 26px;
+  }
+  .seq__cell {
+    /* Narrow screens need the swipe for reaching later steps more than they need
+       drag-paint; the browser's pan cancels our pointer stream, tap still toggles. */
+    touch-action: pan-x pan-y;
+  }
+  .seq__lane-remove {
+    width: 24px;
+    height: 24px;
+    font-size: 0.9rem;
+  }
+}

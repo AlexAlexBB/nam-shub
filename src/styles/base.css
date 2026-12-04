@@ -1,0 +1,685 @@
+/* NAM-SHUB design tokens, boot gate, control surface and CRT overlay.
+   Amber phosphor on near-black, in a system monospace stack (no bundled font,
+   so no licensing question). Scanlines, vignette and bloom live on the .crt
+   overlay (built by src/ui/crt.ts) and as text-shadow on phosphor text.
+   App layout lives in shell.css; this file is identity and primitives. */
+
+:root {
+  --bg: #07060a;
+  --bg-deep: #050407;
+  --panel: #0a0810;
+  --grid-line: #1a1206;
+  --phosphor: #ffb000; /* amber */
+  --phosphor-hot: #ffd070;
+  --phosphor-dim: #e3ad4a; /* bright amber — labels & diagnostic text, high contrast */
+  --phosphor-faint: #9a7836; /* secondary — borders, placeholders (still readable) */
+  --alert: #ff3b30;
+  --alert-dim: #6b1a16;
+  --ok: #46d369;
+  --mono:
+    'JetBrains Mono', 'IBM Plex Mono', ui-monospace, 'Cascadia Code', 'SFMono-Regular', Menlo,
+    Consolas, 'Liberation Mono', monospace;
+  --glow: 0 0 6px rgba(255, 176, 0, 0.55), 0 0 14px rgba(255, 120, 0, 0.25);
+
+  /* The sequencer handle's height, shared: seq.css draws it, and shell.css has
+     to park the phone bottom sheet exactly on top of it so the handle is never
+     the thing an overlay swallows. */
+  --seq-handle-h: 28px;
+  /* The collapsed inspector strip on a phone — tall enough for the pad title
+     and the 44 px dismiss control beside it. */
+  --insp-strip-h: 58px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+/* The HTML `hidden` attribute must win over our display:grid layout rules
+   (boot gate + app shell toggle visibility via [hidden]). */
+[hidden] {
+  display: none !important;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg-deep);
+  color: var(--phosphor);
+  font-family: var(--mono);
+  overflow: hidden;
+  -webkit-font-smoothing: none;
+  text-rendering: optimizeSpeed;
+}
+
+::selection {
+  background: var(--phosphor);
+  color: var(--bg);
+}
+
+/* Custom scrollbars to read as instrument tracks. */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: #0d0a04;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--phosphor-dim);
+  border-radius: 0;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--phosphor);
+}
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--phosphor-dim) #0d0a04;
+}
+
+/* Screen-reader-only text (the #live-region announcer). */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.boot {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(circle at 50% 38%, #16110a 0%, #050407 72%);
+  z-index: 50;
+  animation: boot-warmup 1.2s ease-out;
+}
+@keyframes boot-warmup {
+  0% {
+    filter: brightness(0) blur(8px);
+  }
+  40% {
+    filter: brightness(1.4) blur(2px);
+  }
+  100% {
+    filter: brightness(1) blur(0);
+  }
+}
+.boot__frame {
+  text-align: center;
+  padding: 2rem;
+  max-width: 560px;
+  border: 1px solid var(--phosphor-faint);
+  background: linear-gradient(180deg, rgba(255, 176, 0, 0.03), transparent);
+  position: relative;
+}
+/* Corner plate stamped into the frame rule. Deliberately not the unit tag;
+   .boot__logo already carries that. */
+.boot__frame::before {
+  content: 'REV 01';
+  position: absolute;
+  top: -0.6em;
+  right: 1em;
+  background: var(--bg-deep);
+  padding: 0 0.6em;
+  font-size: 0.6rem;
+  letter-spacing: 0.3em;
+  color: var(--phosphor-dim);
+}
+.boot__logo {
+  color: var(--phosphor-dim);
+  font-size: 0.65rem;
+  line-height: 1.1;
+  margin: 0 0 0.5rem;
+}
+.boot__title {
+  font-size: clamp(2rem, 8vw, 4rem);
+  letter-spacing: 0.36em;
+  margin: 0.3em 0 0.2em;
+  text-shadow:
+    0 0 18px var(--phosphor),
+    0 0 40px rgba(255, 120, 0, 0.4);
+  animation: flicker 4s infinite steps(40);
+}
+.boot__sub {
+  color: var(--phosphor-dim);
+  letter-spacing: 0.18em;
+  font-size: 0.78rem;
+}
+.boot__init {
+  margin-top: 2rem;
+  background: transparent;
+  color: var(--phosphor);
+  border: 1px solid var(--phosphor);
+  padding: 0.9em 2.2em;
+  font-family: var(--mono);
+  font-size: 0.85rem;
+  letter-spacing: 0.28em;
+  cursor: pointer;
+  transition:
+    background 0.18s,
+    color 0.18s,
+    box-shadow 0.18s;
+  text-shadow: var(--glow);
+}
+.boot__init:hover,
+.boot__init:focus-visible {
+  background: var(--phosphor);
+  color: var(--bg);
+  box-shadow:
+    0 0 24px var(--phosphor),
+    inset 0 0 20px rgba(0, 0, 0, 0.3);
+  text-shadow: none;
+}
+.boot__init:focus-visible {
+  outline: 2px solid var(--phosphor);
+  outline-offset: 3px;
+}
+.boot__init[disabled] {
+  opacity: 0.5;
+  cursor: progress;
+  box-shadow: none;
+}
+.boot__note {
+  margin-top: 1.4rem;
+  color: var(--phosphor-dim);
+  font-size: 0.68rem;
+  letter-spacing: 0.1em;
+}
+.boot__credits {
+  margin-top: 0.7rem;
+}
+.boot__credits a {
+  color: inherit;
+}
+.boot__credits a:hover,
+.boot__credits a:focus-visible {
+  color: var(--phosphor);
+}
+/* Live status line for boot progress/errors. `min-height` reserves the row so
+   the frame doesn't jump when the first message lands. */
+.boot__status {
+  margin: 0.7rem 0 0;
+  min-height: 1.4em;
+  color: var(--phosphor-dim);
+  font-size: 0.66rem;
+  letter-spacing: 0.14em;
+}
+
+.controls {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding-right: 4px;
+}
+.ctl-section {
+  border: 1px solid var(--phosphor-faint);
+  padding: 0.55rem 0.6rem 0.7rem;
+  position: relative;
+  background: linear-gradient(180deg, rgba(255, 176, 0, 0.02), transparent);
+}
+.ctl-section__title {
+  font-size: 0.62rem;
+  letter-spacing: 0.28em;
+  margin: 0 0 0.55rem;
+  color: var(--phosphor);
+  text-shadow: var(--glow);
+  border-bottom: 1px dashed var(--phosphor-faint);
+  padding-bottom: 0.3rem;
+}
+
+.ctl {
+  display: block;
+  margin-bottom: 0.45rem;
+}
+.ctl-slider__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 0.62rem;
+  letter-spacing: 0.12em;
+  color: var(--phosphor-dim);
+}
+.ctl-slider__label {
+  text-transform: uppercase;
+}
+.ctl-slider__val {
+  color: var(--phosphor);
+  font-variant-numeric: tabular-nums;
+  text-shadow: var(--glow);
+}
+
+/* Range sliders styled as instrument faders. */
+.ctl-slider__input {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 14px;
+  background: transparent;
+  cursor: pointer;
+  margin: 2px 0;
+}
+.ctl-slider__input::-webkit-slider-runnable-track {
+  height: 3px;
+  background: linear-gradient(90deg, var(--phosphor-dim), var(--phosphor-faint));
+  box-shadow: inset 0 0 2px #000;
+}
+.ctl-slider__input::-moz-range-track {
+  height: 3px;
+  background: var(--phosphor-faint);
+}
+.ctl-slider__input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 10px;
+  height: 14px;
+  margin-top: -5.5px;
+  background: var(--phosphor);
+  box-shadow: 0 0 8px var(--phosphor);
+  border: none;
+  border-radius: 1px;
+}
+.ctl-slider__input::-moz-range-thumb {
+  width: 10px;
+  height: 14px;
+  background: var(--phosphor);
+  box-shadow: 0 0 8px var(--phosphor);
+  border: none;
+  border-radius: 1px;
+}
+.ctl-slider__input:focus-visible {
+  outline: 1px solid var(--phosphor);
+  outline-offset: 3px;
+}
+
+/* The big master macro fader. */
+.ctl-slider--big .ctl-slider__label {
+  color: var(--phosphor);
+  font-size: 0.7rem;
+}
+.ctl-slider--big .ctl-slider__input {
+  height: 22px;
+}
+.ctl-slider--big .ctl-slider__input::-webkit-slider-runnable-track {
+  height: 6px;
+  background: linear-gradient(90deg, var(--phosphor), var(--alert));
+}
+.ctl-slider--big .ctl-slider__input::-webkit-slider-thumb {
+  width: 14px;
+  height: 22px;
+  margin-top: -8px;
+}
+
+/* Toggles styled as illuminated indicator switches. */
+.ctl-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  cursor: pointer;
+  font-size: 0.64rem;
+  letter-spacing: 0.1em;
+  color: var(--phosphor-dim);
+}
+.ctl-toggle__input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+.ctl-toggle__box {
+  width: 26px;
+  height: 13px;
+  border: 1px solid var(--phosphor-dim);
+  position: relative;
+  flex: none;
+  background: #0a0700;
+  transition:
+    border-color 0.15s,
+    box-shadow 0.15s;
+}
+.ctl-toggle__box::after {
+  content: '';
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  width: 10px;
+  height: 9px;
+  background: var(--phosphor-dim);
+  transition:
+    transform 0.15s,
+    background 0.15s,
+    box-shadow 0.15s;
+}
+.ctl-toggle.is-on .ctl-toggle__box {
+  border-color: var(--phosphor);
+  box-shadow: 0 0 8px rgba(255, 176, 0, 0.5);
+}
+.ctl-toggle.is-on .ctl-toggle__box::after {
+  transform: translateX(12px);
+  background: var(--phosphor);
+  box-shadow: 0 0 6px var(--phosphor);
+}
+.ctl-toggle.is-on .ctl-toggle__label {
+  color: var(--phosphor);
+  text-shadow: var(--glow);
+}
+.ctl-toggle__input:focus-visible + .ctl-toggle__box {
+  outline: 1px solid var(--phosphor);
+  outline-offset: 2px;
+}
+
+.ctl-select {
+  display: block;
+}
+.ctl-select__label {
+  display: block;
+  font-size: 0.62rem;
+  letter-spacing: 0.12em;
+  color: var(--phosphor-dim);
+  margin-bottom: 0.2rem;
+  text-transform: uppercase;
+}
+.ctl-select__el,
+.ctl-text {
+  width: 100%;
+  background: #0a0700;
+  color: var(--phosphor);
+  border: 1px solid var(--phosphor-dim);
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  padding: 0.35em 0.4em;
+  letter-spacing: 0.06em;
+}
+.ctl-select__el:focus-visible,
+.ctl-text:focus-visible {
+  outline: 2px solid var(--phosphor);
+  outline-offset: 1px;
+  border-color: var(--phosphor);
+}
+.ctl-text::placeholder {
+  color: var(--phosphor-faint);
+}
+
+/* Typed but not committed. These fields write to the board on blur, which is
+   quiet enough that people tab away sure an edit landed when it has not; the
+   warmer border is the difference between what the field says and what the pad
+   says. Paired with the `ctl-field--dirty` class from Inspector.textField. */
+.ctl-field--dirty .ctl-text {
+  border-color: var(--phosphor-hot);
+  box-shadow: inset 0 0 0 1px rgba(255, 208, 112, 0.3);
+}
+.ctl-field--dirty .ctl-select__label::after {
+  content: ' ·';
+  color: var(--phosphor-hot);
+}
+
+.ctl-effect {
+  border-left: 2px solid var(--phosphor-faint);
+  padding-left: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.ctl-btn {
+  background: transparent;
+  color: var(--phosphor);
+  border: 1px solid var(--phosphor-dim);
+  font-family: var(--mono);
+  font-size: 0.66rem;
+  letter-spacing: 0.16em;
+  padding: 0.55em 0.7em;
+  cursor: pointer;
+  transition:
+    background 0.15s,
+    color 0.15s,
+    box-shadow 0.15s;
+  text-shadow: var(--glow);
+}
+.ctl-btn:hover,
+.ctl-btn:focus-visible {
+  background: var(--phosphor);
+  color: var(--bg);
+  box-shadow: 0 0 14px rgba(255, 176, 0, 0.6);
+  text-shadow: none;
+}
+/* Hover and focus paint the same inversion, which leaves a keyboard user unable
+   to tell where they are from where the mouse happens to be. The ring is the
+   difference, and it sits outside the filled face so it reads against the panel. */
+.ctl-btn:focus-visible {
+  outline: 2px solid var(--phosphor);
+  outline-offset: 2px;
+}
+.ctl-btn--primary {
+  border-color: var(--phosphor);
+}
+.ctl-btn--alert {
+  border-color: var(--alert);
+  color: var(--alert);
+  text-shadow: 0 0 8px rgba(255, 59, 48, 0.6);
+}
+.ctl-btn--alert:hover,
+.ctl-btn--alert:focus-visible {
+  background: var(--alert);
+  color: #0a0000;
+  box-shadow: 0 0 16px var(--alert);
+}
+.ctl-btn--wide {
+  width: 100%;
+  margin-top: 0.4rem;
+}
+.ctl-btn--running {
+  background: var(--alert);
+  color: #0a0000;
+  border-color: var(--alert);
+  box-shadow: 0 0 14px var(--alert);
+  text-shadow: none;
+}
+.ctl-btn[disabled] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.ctl-btn[disabled]:hover {
+  background: transparent;
+  color: var(--phosphor);
+  box-shadow: none;
+  text-shadow: var(--glow);
+}
+.ctl-btn-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.35rem;
+  margin-top: 0.4rem;
+}
+
+.ctl-grouplabel {
+  font-size: 0.6rem;
+  letter-spacing: 0.2em;
+  color: var(--phosphor-dim);
+  margin-bottom: 0.3rem;
+}
+
+.crt {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 40;
+}
+.crt__layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+/* Scanlines: fine horizontal phosphor lines. */
+.crt__scanlines {
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0) 0,
+    rgba(0, 0, 0, 0) 2px,
+    rgba(0, 0, 0, 0.22) 3px,
+    rgba(0, 0, 0, 0.22) 3px
+  );
+  mix-blend-mode: multiply;
+  opacity: 0.7;
+}
+/* A second, drifting aperture-grille for shimmer. */
+.crt__glow {
+  background: repeating-linear-gradient(
+    90deg,
+    rgba(255, 0, 0, 0.04) 0,
+    rgba(0, 255, 0, 0.02) 1px,
+    rgba(0, 0, 255, 0.04) 2px,
+    transparent 3px
+  );
+  mix-blend-mode: screen;
+  opacity: 0.5;
+  animation: grille-drift 8s linear infinite;
+}
+@keyframes grille-drift {
+  from {
+    background-position: 0 0;
+  }
+  to {
+    background-position: 0 100px;
+  }
+}
+
+/* Vignette + curvature shadow. */
+.crt__vignette {
+  background: radial-gradient(ellipse at center, transparent 55%, rgba(0, 0, 0, 0.55) 100%);
+  box-shadow: inset 0 0 140px rgba(0, 0, 0, 0.8);
+}
+/* Bloom: a soft amber wash, modulated by the ambient flicker var. */
+.crt__bloom {
+  background: radial-gradient(ellipse at center, rgba(255, 176, 0, 0.05), transparent 70%);
+  mix-blend-mode: screen;
+  opacity: calc(var(--crt-flicker, 1) * 0.9);
+}
+/* Roll bar: a bright band that sweeps down on pulse. */
+.crt__roll {
+  background: linear-gradient(to bottom, transparent, rgba(255, 200, 120, 0.1) 50%, transparent);
+  height: 18%;
+  opacity: 0;
+  transform: translateY(-20%);
+}
+
+/* Active overall brightness driven by flicker var. */
+.crt--active {
+  filter: brightness(var(--crt-flicker, 1));
+}
+
+/* Pulse: a brief chromatic kick + rolling band. */
+.crt--pulse .crt__roll {
+  animation: roll 0.36s ease-out;
+}
+.crt--pulse-soft .crt__roll {
+  animation: roll 0.22s ease-out;
+}
+@keyframes roll {
+  0% {
+    opacity: 0;
+    transform: translateY(-20%);
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(560%);
+  }
+}
+.crt--pulse {
+  animation: glitch-shift 0.36s steps(2) 1;
+}
+@keyframes glitch-shift {
+  0% {
+    transform: translate(0, 0);
+  }
+  25% {
+    transform: translate(-2px, 1px);
+  }
+  50% {
+    transform: translate(2px, -1px);
+  }
+  75% {
+    transform: translate(-1px, 0);
+  }
+  100% {
+    transform: translate(0, 0);
+  }
+}
+
+@keyframes flicker {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  92% {
+    opacity: 1;
+  }
+  93% {
+    opacity: 0.82;
+  }
+  94% {
+    opacity: 1;
+  }
+  97% {
+    opacity: 0.9;
+  }
+  98% {
+    opacity: 1;
+  }
+}
+
+/* Reduced-motion / reduced-flashing CRT modes (also toggled via store). */
+.crt--reduce-motion .crt__glow,
+.crt--reduce-motion .crt__roll {
+  animation: none !important;
+}
+.crt--reduce-motion.crt--active {
+  filter: none;
+}
+.crt--reduce-flash .crt__bloom {
+  opacity: 0.3;
+}
+
+@media (max-width: 760px) {
+  /* iOS zooms the viewport when a focused control is under 16px. */
+  .ctl-select__el,
+  .ctl-text {
+    font-size: 16px;
+  }
+  .ctl-btn {
+    padding: 0.7em 0.7em;
+  }
+}
+
+/* prefers-reduced-motion: kill all animation, keep static scanlines. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001s !important;
+  }
+  .boot {
+    animation: none;
+  }
+  .boot__title {
+    animation: none;
+  }
+  .crt__glow,
+  .crt__roll {
+    animation: none;
+  }
+  .crt--active {
+    filter: none;
+  }
+}

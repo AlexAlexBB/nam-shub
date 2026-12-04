@@ -1,0 +1,46 @@
+{
+  "name": "nam-shub",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Tempo-locked soundboard for synthetic speech",
+  "homepage": "https://nam-shub.2bz.ca",
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^20.14.0",
+    "eslint": "^10.15.0",
+    "eslint-config-prettier": "^10.1.8",
+    "globals": "^17.14.0",
+    "jsdom": "^24.1.0",
+    "prettier": "^3.10.1",
+    "terser": "^5.31.0",
+    "typescript": "5.5.4",
+    "typescript-eslint": "^8.74.0",
+    "vite": "^7.3.8",
+    "vite-plugin-pwa": "^1.3.0",
+    "vitest": "4.1.12"
+  },
+  "dependencies": {
+    "kokoro-js": "^1.2.1",
+    "mespeak": "^2.0.2",
+    "sam-js": "^0.2.1"
+  },
+  "overrides": {
+    "glob": "^15.0.0",
+    "minimatch": "^11.0.10",
+    "sharp": "^0.35.6"
+  }
+}

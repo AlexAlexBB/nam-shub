@@ -1,0 +1,426 @@
+/* The pad grid: sixteen phosphor cells, 4x4, one per pad of the active bank.
+
+   Each pad is a small terminal readout. The corners carry status (key hint and
+   ready lamp up top, loop chip beside them, engine chip along the bottom) so
+   the middle stays free for the two clamped lines of text that tell you what
+   the pad says. State arrives as classes from Grid.ts; nothing here is
+   scripted except the trigger flash, which lands for 120 ms.
+
+   Tokens come from base.css. Motion is dampened twice over: by the OS
+   (prefers-reduced-motion) and by the in-app switch, which puts
+   `pad-grid--reduce-motion` on the container the way base.css does for the CRT. */
+
+.pad-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  grid-auto-rows: minmax(64px, 1fr);
+  gap: 10px;
+  height: 100%;
+}
+
+.pad {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  grid-template-rows: auto 1fr auto;
+  /* Two rows of state, one line of words between them. The top corner belongs
+     to the loop chip alone: a phone pad is 88px wide, and sharing that corner
+     would truncate away the loop's offset and the rhythm's groove, which is
+     the half of each chip worth reading. The engine and rhythm chips share the
+     bottom strip instead; see `.pad__foot`. */
+  grid-template-areas:
+    'dot  hint loop'
+    'text text text'
+    'foot foot foot';
+  gap: 4px 6px;
+  min-height: 64px;
+  min-width: 0;
+  padding: 6px 8px 8px;
+  overflow: hidden;
+  border: 1px solid var(--phosphor-faint);
+  background:
+    linear-gradient(180deg, rgba(255, 176, 0, 0.05), rgba(255, 176, 0, 0.01)), var(--panel);
+  color: var(--phosphor-dim);
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transition:
+    border-color 90ms linear,
+    background-color 90ms linear,
+    box-shadow 90ms linear;
+}
+
+.pad:hover {
+  border-color: var(--phosphor-dim);
+  background:
+    linear-gradient(180deg, rgba(255, 176, 0, 0.09), rgba(255, 176, 0, 0.02)), var(--panel);
+}
+
+.pad:focus-visible {
+  outline: 1px solid var(--phosphor);
+  outline-offset: 2px;
+}
+
+.pad:active {
+  transform: translateY(1px);
+}
+
+.pad__hint {
+  grid-area: hint;
+  font-size: 0.58rem;
+  letter-spacing: 0.14em;
+  color: var(--phosphor-faint);
+}
+
+/* `~128b+127.5` is eleven characters in a corner sized for four, so the chip
+   gets the same clipping the engine chip has: without `min-width: 0` the auto
+   column refuses to shrink and the chip pushes the key hint out of the pad. */
+/* The chip reads `~128b+32`. The tilde is decoration and lives here, so the
+   phone rules below can drop it and give the number back its last characters. */
+.pad__loop::before {
+  content: '~';
+}
+
+.pad__loop {
+  grid-area: loop;
+  min-width: 0;
+  padding: 0 3px;
+  border: 1px solid rgba(154, 120, 54, 0.5);
+  font-size: 0.54rem;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--phosphor-dim);
+}
+
+.pad__text {
+  grid-area: text;
+  align-self: center;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  min-width: 0;
+  color: var(--phosphor);
+  font-size: 0.74rem;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+/* The pad's bottom strip: what speaks on the left, how on the right.
+   A flex row rather than grid columns, so the rhythm chip is sized by its own
+   content instead of by whatever the loop chip above it happens to say. */
+.pad__foot {
+  grid-area: foot;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
+}
+
+/* `w½·tre`: no border, because two boxed chips on one strip read as a single
+   broken one. It never shrinks: its two values are the chip, and there is
+   nothing left to read once either is clipped. The engine name beside it
+   ellipsises first, which is the right order, since it is the one value of the
+   three a player can also read off the inspector at a glance. */
+.pad__rhythm {
+  flex: 0 0 auto;
+  font-size: 0.54rem;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  color: var(--phosphor-faint);
+}
+
+.pad__voice {
+  flex: 1 1 auto;
+  min-width: 0;
+  justify-self: start;
+  max-width: 100%;
+  padding: 0 3px;
+  border: 1px solid rgba(154, 120, 54, 0.45);
+  font-size: 0.52rem;
+  letter-spacing: 0.12em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--phosphor-faint);
+}
+
+/* Ready lamp: dark on an empty pad, warm once the pad has something to say. */
+.pad__dot {
+  grid-area: dot;
+  align-self: center;
+  width: 6px;
+  height: 6px;
+  border: 1px solid rgba(154, 120, 54, 0.5);
+  border-radius: 50%;
+  background: var(--grid-line);
+}
+
+.pad:not(.pad--empty) .pad__dot {
+  background: var(--phosphor-faint);
+}
+
+/* Sweeps left to right while the pad sounds; parked at zero otherwise. */
+.pad__progress {
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 2px;
+  background: var(--phosphor);
+  box-shadow: 0 0 6px var(--phosphor);
+  transform: scaleX(0);
+  transform-origin: left center;
+  pointer-events: none;
+}
+
+/* Empty: dashed outline and a centred "+" where the text would be. */
+.pad--empty {
+  border-style: dashed;
+  border-color: rgba(154, 120, 54, 0.55);
+}
+
+.pad--empty .pad__text:empty::before {
+  content: '+';
+  display: block;
+  text-align: center;
+  font-size: 1.5rem;
+  line-height: 1;
+  color: var(--phosphor-faint);
+  opacity: 0.5;
+}
+
+/* Armed: the loop is running even while the pad is silent, which on a 32-bar
+   length is most of a minute. Deliberately quieter than the two below, and
+   first of the three: they all set the same border at the same specificity, so
+   file order is the whole cascade. Armed is the ambient state; it must not
+   rub out the selection ring on the pad being edited, and it must not stand in
+   for the sounding pad's border. The lit chip below is the non-colour half of
+   the signal, and it survives either way. */
+.pad--armed {
+  border-color: var(--phosphor-dim);
+  box-shadow: inset 0 0 0 1px rgba(255, 176, 0, 0.16);
+}
+
+.pad--selected {
+  border-color: var(--phosphor);
+  box-shadow: inset 0 0 0 1px rgba(255, 176, 0, 0.3);
+}
+
+.pad--playing {
+  border-color: var(--phosphor);
+  background:
+    linear-gradient(180deg, rgba(255, 176, 0, 0.18), rgba(255, 176, 0, 0.06)), var(--panel);
+  box-shadow:
+    0 0 12px rgba(255, 176, 0, 0.35),
+    inset 0 0 14px rgba(255, 176, 0, 0.07);
+  color: var(--phosphor);
+}
+
+.pad--playing .pad__text {
+  text-shadow: var(--glow);
+}
+
+.pad--playing .pad__progress {
+  animation: pad-progress 1.2s linear infinite;
+}
+
+/* Latched loop: the chip inverts, so a running loop reads at a glance, and it
+   stays inverted between passes, which is the only mark a long loop has while
+   it waits out its silence. */
+.pad--looping .pad__loop,
+.pad--armed .pad__loop {
+  background: var(--phosphor);
+  border-color: var(--phosphor);
+  color: var(--bg);
+}
+
+/* A sentence under way lights its chip the way a running loop lights its own,
+   including through the silences between words. */
+.pad--armed .pad__rhythm {
+  color: var(--phosphor);
+}
+
+/* Queued: waiting on the next quantize boundary. */
+.pad--queued {
+  outline: 1px dashed var(--phosphor-dim);
+  outline-offset: -3px;
+  animation: pad-queue 1s ease-in-out infinite;
+}
+
+/* Rendering: the lamp works while the engine does. */
+.pad--rendering .pad__dot {
+  background: var(--phosphor);
+  animation: pad-shimmer 700ms ease-in-out infinite;
+}
+
+/* The lamp alone is a shimmer and a colour, and under reduced motion it is only
+   a colour, indistinguishable from a ready pad. The word is the real marker. */
+.pad--rendering::before {
+  content: 'SYNTH…';
+  position: absolute;
+  right: 0;
+  bottom: 3px;
+  padding: 0 3px;
+  border: 1px solid var(--phosphor);
+  background: var(--panel);
+  color: var(--phosphor);
+  font-size: 0.5rem;
+  letter-spacing: 0.08em;
+  line-height: 1.5;
+}
+
+/* Stale: the audio predates the current text/voice settings. A render already
+   in flight supersedes it; SYNTH… is the same corner and the better news. */
+.pad--rendering.pad--stale::after {
+  content: none;
+}
+
+.pad--stale::after {
+  content: 'REV';
+  position: absolute;
+  right: 0;
+  bottom: 3px;
+  padding: 0 3px;
+  background: var(--phosphor-dim);
+  color: var(--bg);
+  font-size: 0.5rem;
+  letter-spacing: 0.08em;
+  line-height: 1.5;
+}
+
+/* Fallback: the chosen engine is unavailable and a substitute is speaking.
+   Marked by the asterisk as well as the tint; colour alone is not a signal. */
+.pad--fallback .pad__voice {
+  border-color: var(--alert-dim);
+  background: rgba(255, 59, 48, 0.1);
+  color: var(--alert);
+}
+
+.pad--fallback .pad__voice::after {
+  content: '*';
+}
+
+/* Trigger blink: 120 ms of inverted phosphor, driven from Grid.flash(). */
+.pad--fired {
+  border-color: var(--phosphor-hot);
+  background: rgba(255, 208, 112, 0.88);
+  box-shadow: 0 0 18px rgba(255, 176, 0, 0.55);
+}
+
+.pad--fired .pad__text,
+.pad--fired .pad__hint,
+.pad--fired .pad__loop,
+.pad--fired .pad__rhythm,
+.pad--fired .pad__voice {
+  color: var(--bg);
+  text-shadow: none;
+}
+
+@keyframes pad-progress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes pad-queue {
+  0%,
+  100% {
+    outline-color: rgba(227, 173, 74, 0.25);
+  }
+  50% {
+    outline-color: rgba(255, 176, 0, 0.9);
+  }
+}
+
+@keyframes pad-shimmer {
+  0%,
+  100% {
+    opacity: 0.3;
+    box-shadow: none;
+  }
+  50% {
+    opacity: 1;
+    box-shadow: 0 0 6px var(--phosphor);
+  }
+}
+
+/* Reduced motion, from the OS or from the in-app switch. The information
+   survives as static outlines and a filled progress bar; only the movement
+   goes away. */
+@media (prefers-reduced-motion: reduce) {
+  .pad {
+    transition: none;
+  }
+  .pad:active {
+    transform: none;
+  }
+  .pad--queued {
+    animation: none;
+    outline-color: var(--phosphor);
+  }
+  .pad--rendering .pad__dot {
+    animation: none;
+  }
+  .pad--playing .pad__progress {
+    animation: none;
+    transform: scaleX(1);
+    opacity: 0.6;
+  }
+}
+
+.pad-grid--reduce-motion .pad {
+  transition: none;
+}
+.pad-grid--reduce-motion .pad:active {
+  transform: none;
+}
+.pad-grid--reduce-motion .pad--queued {
+  animation: none;
+  outline-color: var(--phosphor);
+}
+.pad-grid--reduce-motion .pad--rendering .pad__dot {
+  animation: none;
+}
+.pad-grid--reduce-motion .pad--playing .pad__progress {
+  animation: none;
+  transform: scaleX(1);
+  opacity: 0.6;
+}
+
+/* Narrow. A phone is where the 64 px floor matters most: shrinking the pads to
+   56 px would put them under every touch-target guideline on exactly the
+   device that is driven by touch. */
+@media (max-width: 760px) {
+  .pad-grid {
+    gap: 6px;
+  }
+  .pad {
+    min-height: 64px;
+    padding: 5px 6px 6px;
+    gap: 3px 4px;
+  }
+  .pad__text {
+    font-size: 0.68rem;
+  }
+  /* An 88px pad leaves the loop chip about 52px, and its longest honest
+     reading (a 128-beat loop offset by 127.5) wants 58 at desktop tracking.
+     The letters close up rather than the number losing its tail: an offset
+     ellipsised away is the one thing on this chip worth reading. */
+  .pad__loop {
+    padding: 0 1px;
+    letter-spacing: 0;
+  }
+  .pad__loop::before {
+    content: none;
+  }
+}

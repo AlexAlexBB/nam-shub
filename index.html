@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#0a0a0a" />
+    <meta name="description" content="NAM-SHUB — a tempo-locked incantation soundboard." />
+    <link rel="icon" type="image/png" href="./icons/icon-192.png" />
+    <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+    <title>NAM-SHUB</title>
+  </head>
+  <body>
+    <!-- Boot gate: AudioContext must be created inside a user gesture (autoplay + iOS). -->
+    <div id="boot" class="boot">
+      <div class="boot__frame">
+        <div class="boot__logo">TABLET 04</div>
+        <h1 class="boot__title">NAM-SHUB</h1>
+        <p class="boot__sub">INCANTATION &amp; UTTERANCE CONTROL GRID</p>
+        <!--
+          Ships disabled; src/bootGate.ts enables it as soon as the module graph
+          loads. Before any script runs, a press would land on a button with no
+          listener and vanish, leaving an app that looks dead. Disabled, the
+          press is visibly refused (base.css dims the button and shows a
+          progress cursor) and the status line below says why.
+
+          There is no inline script to record early clicks: the production CSP
+          in public/_headers sets `script-src 'self' 'wasm-unsafe-eval' blob:`
+          without 'unsafe-inline', so inline JS would run in dev and be blocked
+          once deployed.
+        -->
+        <button id="boot-btn" class="boot__init" type="button" disabled>ENERGIZE GRID</button>
+        <p class="boot__note">Headphones recommended. This unit emits synthetic speech.</p>
+        <p id="boot-status" class="boot__status" aria-live="polite">INITIALIZING…</p>
+        <!-- The public site bundles GPLv3 speech code, so the notices have to be
+             reachable from the page itself. The file is emitted by the
+             nam-shub:notices plugin in vite.config.ts from the repo's
+             THIRD-PARTY-NOTICES.md. -->
+        <p class="boot__note boot__credits"><a href="./THIRD-PARTY-NOTICES.txt" target="_blank" rel="noopener">Credits &amp; licenses</a></p>
+      </div>
+    </div>
+    <div id="app" class="app" hidden>
+      <!-- The boot gate's h1 goes away with the gate, and a document with no
+           heading gives a screen reader nothing to land on. -->
+      <h1 class="sr-only">NAM-SHUB — incantation and utterance control grid</h1>
+      <header id="transport-bar" class="app__transport"></header>
+      <main class="app__main">
+        <section id="grid" class="app__grid" aria-label="Pad grid"></section>
+        <aside id="inspector" class="app__inspector" aria-label="Pad inspector"></aside>
+      </main>
+      <!-- Rack before drawer: on a desktop these are two shell rows and the
+           rack is the upper one, so Tab and a screen reader have to reach them
+           in that order too. On a phone the rack is a sheet over the drawer and
+           the stacking is explicit z-index, so this order costs it nothing. -->
+      <div id="fx-panel" class="app__fx" hidden></div>
+      <section id="seq-drawer" class="app__seq"></section>
+      <div id="live-region" class="sr-only" aria-live="polite"></div>
+    </div>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

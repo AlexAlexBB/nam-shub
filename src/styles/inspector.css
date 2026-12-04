@@ -1,0 +1,165 @@
+/* The pad editor rail. One vertical stack of sections, hairline-ruled rather
+   than boxed: the rail is already framed by the shell's border-left, so the
+   boxed `.ctl-section` look from base.css would read as a frame inside a
+   frame. Tokens and control styling come from base.css; this file only lays
+   them out. */
+
+.insp {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+/* Sections become ruled bands rather than bordered cards. */
+.insp .ctl-section {
+  border: none;
+  border-bottom: 1px solid var(--grid-line);
+  padding: 0.7rem 0.75rem 0.85rem;
+  background: none;
+}
+.insp .ctl-section:last-child {
+  border-bottom: none;
+}
+.insp .ctl-section__title {
+  margin-bottom: 0.6rem;
+}
+
+.insp__headblock {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 0.7rem 0.75rem 0.75rem;
+  border-bottom: 1px solid var(--grid-line);
+  background: var(--panel);
+}
+
+.insp__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.insp__id {
+  margin: 0;
+  font-size: 0.86rem;
+  letter-spacing: 0.24em;
+  color: var(--phosphor);
+  text-shadow: var(--glow);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Dismiss / re-open for the phone bottom sheet. On the desktop rail the panel
+   is always there, so the control does not exist at all: `display: none`
+   rather than `visibility`, to keep it out of the tab order and the a11y tree. */
+.insp__sheet-toggle {
+  display: none;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid var(--phosphor-dim);
+  background: transparent;
+  color: var(--phosphor);
+  font: inherit;
+  font-size: 0.9rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.insp__sheet-toggle:focus-visible {
+  outline: 2px solid var(--phosphor);
+  outline-offset: 2px;
+}
+
+/* Below the text it destroys rather than beside the pad title, and two presses
+   deep: there is no undo behind CLEAR, and a pad's words are often the only
+   copy of them. */
+.insp__clearrow {
+  padding: 0 0.75rem 0.7rem;
+  border-bottom: 1px solid var(--grid-line);
+}
+
+.insp__clear {
+  width: 100%;
+  padding: 0.5em 0.7em;
+}
+
+/* Armed: the second press inside three seconds is the one that lands. */
+.insp__clear--armed {
+  background: var(--alert);
+  color: #0a0000;
+  box-shadow: 0 0 16px var(--alert);
+  text-shadow: none;
+}
+
+.ctl-field {
+  display: block;
+  margin-bottom: 0.5rem;
+}
+
+/* 16px keeps iOS from zooming the viewport on focus, and this is the field
+   people actually write in. */
+.insp__text {
+  min-height: 72px;
+  font-size: 16px;
+  line-height: 1.35;
+  resize: vertical;
+}
+
+.insp__label,
+.insp__seconds {
+  font-size: 16px;
+}
+
+/* Both are numbers that get nudged a step at a time; proportional digits make
+   the field jump about while you hold the spinner. */
+.insp__seconds,
+.insp__offsetvalue {
+  font-variant-numeric: tabular-nums;
+}
+
+/* The two action selects read as commands, not settings. */
+.insp__preset,
+.insp__dupe {
+  letter-spacing: 0.1em;
+}
+
+.insp__loop {
+  margin-bottom: 0.55rem;
+}
+
+.insp__loopvalue {
+  margin-bottom: 0.45rem;
+}
+
+.insp__empty {
+  margin: 0;
+  padding: 2.5rem 1rem;
+  text-align: center;
+  font-size: 0.66rem;
+  letter-spacing: 0.24em;
+  color: var(--phosphor-faint);
+}
+
+/* The panel becomes a bottom sheet (see shell.css). Two things change inside
+   it: the dismiss control appears, and the header row grows to hold it. */
+@media (max-width: 760px) {
+  .insp__sheet-toggle {
+    display: block;
+  }
+
+  .insp__headblock {
+    padding: 0.4rem 0.6rem 0.5rem;
+  }
+  .insp__head {
+    min-height: 44px;
+    margin-bottom: 0.4rem;
+  }
+  /* Collapsed, the sheet shows exactly this row, so it must not be clipped
+     mid-glyph by the strip height shell.css sets. */
+  .insp__id {
+    font-size: 0.8rem;
+    letter-spacing: 0.18em;
+  }
+}
