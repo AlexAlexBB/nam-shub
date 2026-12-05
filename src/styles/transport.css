@@ -287,6 +287,16 @@
   margin-top: 0.45rem;
 }
 
+.tb__install {
+  width: 100%;
+}
+.tb__install-hint {
+  margin: 0;
+  font-size: 0.72rem;
+  line-height: 1.35;
+  color: var(--phosphor-dim);
+}
+
 .tb__menu-row {
   display: flex;
   align-items: center;
@@ -324,6 +334,12 @@
    were measured against a built preview, boundary included: 308px gives two
    columns and 309px gives three. DEEP TIME renders on one line at every
    width. */
+/* Sized for RANDOMIZE, so arming it (SURE?) cannot shrink the button out from
+   under the confirming press. */
+.tb__randomize {
+  min-width: 11ch;
+}
+
 .tb__populate-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(86px, 1fr));
@@ -352,7 +368,10 @@
    contrast and stays the same ring every other control in the app draws. */
 .tb__populate.tb__populate--armed,
 .tb__populate.tb__populate--armed:hover,
-.tb__populate.tb__populate--armed:focus-visible {
+.tb__populate.tb__populate--armed:focus-visible,
+.tb__randomize.tb__randomize--armed,
+.tb__randomize.tb__randomize--armed:hover,
+.tb__randomize.tb__randomize--armed:focus-visible {
   background: var(--alert);
   border-color: var(--alert);
   color: #0a0000;
@@ -504,6 +523,9 @@
   .tb__play,
   .tb__panic {
     padding: 0.7em 0.8em;
+  }
+  .tb__randomize {
+    min-height: 40px;
   }
   .tb__more {
     margin-left: auto;

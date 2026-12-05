@@ -420,3 +420,30 @@ const BY_ID = new Map(VOICE_PRESETS.map((p) => [p.id, p]));
 export function presetById(id: string): VoicePreset | undefined {
   return BY_ID.get(id);
 }
+
+/** The pad fields a preset sets, ready to patch onto a pad. */
+export interface PresetFields {
+  engineId: EngineId;
+  params: VoiceParams;
+  glitch: GlitchState | undefined;
+  granular: GranularState | undefined;
+}
+
+/**
+ * Every nested block is copied: the preset table is a shared module-level
+ * singleton, and aliasing it would let one pad's pitch slider rewrite every
+ * other pad using the same preset.
+ *
+ * A preset that names no glitch or granular block means the default one, so
+ * stamping a clean voice over a mangled pad has to clean it up. Cleared to
+ * `undefined` rather than to an explicit default object, so the pad still
+ * serializes sparsely.
+ */
+export function presetFields(preset: VoicePreset): PresetFields {
+  return {
+    engineId: preset.engineId,
+    params: { ...preset.params },
+    glitch: preset.glitch ? { ...preset.glitch } : undefined,
+    granular: preset.granular ? { ...preset.granular } : undefined,
+  };
+}

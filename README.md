@@ -65,11 +65,16 @@ that executes on whoever hears it.
   bar-locked or free-running clock.
 - **Populate** fills the current bank from one of eight phrase generators
   (ship announcements, radio procedure, alien gibberish, numbers station and
-  others), each with its own voice palette.
+  others), each with its own voice palette. RANDOMIZE refills all four banks
+  at once, each in a different style, and a first visit opens on a board
+  filled the same way. When the sequencer has no steps on, both also write a
+  short starter groove over four pads of the bank on screen.
 - **Boards** autosave. Named boards save and load, a whole board fits in a
   compressed `#rb1:` URL, and JSON imports and exports.
 - **Installable PWA.** The app shell, SAM and meSpeak are precached, so it
-  opens and plays offline after one visit.
+  opens and plays offline after one visit. INSTALL at the top of the •••
+  menu adds it to a desktop or home screen where the browser allows it; on an
+  iPhone or iPad the menu gives the Share-sheet steps instead.
 - **Accessibility.** Pads are real buttons with descriptive labels and roving
   focus, announcements go through one polite live region, and REDUCE MOTION and
   REDUCE FLASHING are honored by the beat lamp, the pad flashes and the CRT
@@ -93,8 +98,8 @@ that executes on whoever hears it.
 
 Pad keys are positional: `Q` is always the fifth pad of whichever bank is
 showing. `Esc` is the panic key and gives that up only to dismiss something,
-one panel per press. The sequencer drawer is open from the start, so it takes
-`Esc` only while focus is inside it.
+one panel per press. The sequencer drawer is open from the start (collapsed on
+a phone), so it takes `Esc` only while focus is inside it.
 
 With the mouse, click a pad to play and select it; right-click or long-press
 selects it silently. A pad that is still speaking stops on the next click, and

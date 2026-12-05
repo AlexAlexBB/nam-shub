@@ -12,7 +12,15 @@ import {
   type Store,
 } from '../state';
 import { toHash } from '../board/codec';
-import { POPULATE_MODES, planPopulate, type PopulateMode } from '../board/populate';
+import {
+  POPULATE_MODES,
+  patternHasSteps,
+  planBoard,
+  planPopulate,
+  starterRows,
+  type PadPlan,
+  type PopulateMode,
+} from '../board/populate';
 import {
   exportBoardFile,
   importBoardFile,
@@ -35,7 +43,7 @@ import { padLabel } from '../ui/padLabel';
 import type { SeqDrawerActions } from '../ui/SeqDrawer';
 import type { TransportActions } from '../ui/TransportBar';
 import type { KeyboardActions } from '../ui/keyboard';
-import { presetById } from '../ui/voicePresets';
+import { presetById, presetFields } from '../ui/voicePresets';
 
 /**
  * The whole action surface. Each UI component declares the structural subset it
@@ -98,7 +106,7 @@ export interface ActionDeps {
    */
   engineReadyFor(pad: Pad): boolean;
   /** Tell the user something went wrong (or landed). Visible, not just logged. */
-  notify(message: string): void;
+  notify(message: string, tone?: 'info' | 'alert'): void;
   /**
    * A fresh random stream for one POPULATE press. Injected for the same reason
    * the clock is: it is the action layer's only other source of
@@ -324,6 +332,45 @@ export function createBoardActions(deps: ActionDeps): BoardActions {
     prerenderBoard();
   };
 
+  /**
+   * Write a planned fill onto one bank and send each pad to render.
+   *
+   * What a pad says and which voice says it are replaced; its `loop` block is
+   * not, so a bank that has been sequenced keeps its groove and the words
+   * underneath it can be re-rolled at will. That also makes this a bulk edit
+   * rather than a clear: a loop already running stays running and starts
+   * speaking the new line, as it does when the line is retyped in the
+   * inspector.
+   *
+   * Renders go out one per pad, through the same readiness gate
+   * `ensureRendered` and `prerenderBoard` use. The gate matters because there
+   * are only two render slots, and a fill that queued an unready kokoro pad
+   * would hold one of them for up to a minute while the rest of the bank waited
+   * behind it. Asking `engineReadyFor` is also what starts the model download,
+   * and `warmKokoro` re-sweeps the board through `prerenderBoard` when it
+   * lands, so a deferred pad renders itself without anything here remembering
+   * it.
+   */
+  const fillBank = (bank: number, mode: PopulateMode, plan: readonly PadPlan[]): void => {
+    const first = bank * BANK_SIZE;
+    for (const [i, entry] of plan.entries()) {
+      const preset = presetById(entry.presetId);
+      // A hand-given pad name would outlive the line it was given for, and the
+      // grid prints the label over the text, so the fill takes it back.
+      const patch: Partial<Pad> = { text: entry.text, label: undefined };
+      if (preset) Object.assign(patch, presetFields(preset));
+      const pad = writePad(`p${first + i}`, patch);
+      if (!pad) continue;
+      // Defer, not skip. A fill can land on a pad an earlier fill already armed
+      // a debounce for (the menu stays open so a bank can be re-rolled), and
+      // that timer would otherwise fire into the pad's new contents and render
+      // the engine this branch exists to hold back.
+      if (engineReadyFor(pad)) renders.request(pad);
+      else renders.defer(pad);
+    }
+    lastFill.set(mode, new Set(plan.map((entry) => entry.text)));
+  };
+
   const actions: BoardActions = {
     /**
      * The manual press: a pad button, or its key. Sequencer steps and loop
@@ -395,24 +442,11 @@ export function createBoardActions(deps: ActionDeps): BoardActions {
 
     editPad,
 
-    /**
-     * Stamp a voice preset onto a pad. Every nested block is copied: the preset
-     * table is a shared module-level singleton, and aliasing it would let one
-     * pad's pitch slider rewrite every other pad using the same preset.
-     */
+    /** Stamp a voice preset onto a pad. */
     applyVoicePreset(padId, presetId) {
       const preset = presetById(presetId);
       if (!preset || !padOf(padId)) return;
-      editPad(padId, {
-        engineId: preset.engineId,
-        params: { ...preset.params },
-        // A preset that names no glitch/granular block means the default one:
-        // stamping a clean voice over a mangled pad has to clean it up. Cleared
-        // to `undefined` rather than to an explicit default object, so the pad
-        // still serializes sparsely.
-        glitch: preset.glitch ? { ...preset.glitch } : undefined,
-        granular: preset.granular ? { ...preset.granular } : undefined,
-      });
+      editPad(padId, presetFields(preset));
     },
 
     triggerTest(padId) {
@@ -437,58 +471,51 @@ export function createBoardActions(deps: ActionDeps): BoardActions {
 
     /**
      * Fill the active bank (sixteen pads) with a freshly planned set of lines and
-     * voices. The other three banks are not touched.
-     *
-     * Renders go out one per pad, through the same readiness gate
-     * `ensureRendered` and `prerenderBoard` use, so the fill reaches audio the
-     * way everything else does. The gate matters because there are only two
-     * render slots, and a fill that queued an unready kokoro pad would hold one
-     * of them for up to a minute while the rest of the bank waited behind it.
-     * Asking `engineReadyFor` is also what starts the model download, and
-     * `warmKokoro` re-sweeps the board through `prerenderBoard` when it lands,
-     * so a deferred pad renders itself without anything here remembering it.
-     *
-     * What a pad says and which voice says it are replaced; its `loop` block is
-     * not, so a bank that has been sequenced keeps its groove and the words
-     * underneath it can be re-rolled at will. That also makes this a bulk edit
-     * rather than a clear: a loop already running stays running and starts
-     * speaking the new line, as it does when the line is retyped in the
-     * inspector.
+     * voices; see `fillBank`. The other three banks are not touched.
      *
      * The confirm gesture lives in the UI, not here; by the time this is called
      * the user has pressed twice.
      */
     populateBank(mode) {
-      const first = store.state.session.activeBank * BANK_SIZE;
+      const bank = store.state.session.activeBank;
+      const first = bank * BANK_SIZE;
       const plan = planPopulate(mode, newRng(), { exclude: lastFill.get(mode) });
-      for (const [i, entry] of plan.entries()) {
-        const preset = presetById(entry.presetId);
-        // A hand-given pad name would outlive the line it was given for, and
-        // the grid prints the label over the text, so the fill takes it back.
-        const patch: Partial<Pad> = { text: entry.text, label: undefined };
-        if (preset) {
-          patch.engineId = preset.engineId;
-          // Copied, never aliased: the preset table is a shared singleton.
-          patch.params = { ...preset.params };
-          // A preset naming no glitch/granular block means the default one, so
-          // a clean voice has to clean up whatever the pad was doing before.
-          patch.glitch = preset.glitch ? { ...preset.glitch } : undefined;
-          patch.granular = preset.granular ? { ...preset.granular } : undefined;
-        }
-        const pad = writePad(`p${first + i}`, patch);
-        if (!pad) continue;
-        // Defer, not skip. A fill can land on a pad an earlier fill already
-        // armed a debounce for (the menu stays open so a bank can be re-rolled),
-        // and that timer would otherwise fire into the pad's new contents and
-        // render the engine this branch exists to hold back.
-        if (engineReadyFor(pad)) renders.request(pad);
-        else renders.defer(pad);
-      }
-      lastFill.set(mode, new Set(plan.map((entry) => entry.text)));
+      fillBank(bank, mode, plan);
       const blurb = POPULATE_MODES.find((m) => m.id === mode)?.blurb ?? 'NEW LINES';
       notify(
         `POPULATED ${padLabel(`p${first}`)} THROUGH ${padLabel(`p${first + BANK_SIZE - 1}`)} WITH ${blurb}`,
       );
+    },
+
+    /**
+     * Re-roll every bank at once, each in a different style. The same bulk edit
+     * as `populateBank`, four times over: loops, the pattern and the effects
+     * are kept. A pattern with no steps on gets a starter groove on the bank
+     * on screen, so PLAY does something. The confirm gesture lives in the UI,
+     * as it does for a bank. The bank on screen is filled first so its renders
+     * queue first.
+     */
+    randomizeBoard() {
+      const plan = planBoard(newRng(), { excludeFor: (mode) => lastFill.get(mode) });
+      const active = store.state.session.activeBank;
+      const banks = plan.map((_, bank) => bank);
+      for (const bank of [active, ...banks.filter((b) => b !== active)]) {
+        fillBank(bank, plan[bank].mode, plan[bank].pads);
+      }
+      if (!patternHasSteps(store.state.board.pattern)) {
+        store.set((s) => {
+          const first = active * BANK_SIZE;
+          s.board.pattern.rows = starterRows(
+            s.board.pads.slice(first, first + BANK_SIZE),
+            s.board.pattern.stepCount,
+          );
+        });
+      }
+      const styles = plan.map(
+        (entry, bank) =>
+          `${'ABCD'[bank]} ${POPULATE_MODES.find((m) => m.id === entry.mode)?.label ?? entry.mode}`,
+      );
+      notify(`NEW BOARD — ${styles.join(' · ')}`, 'info');
     },
 
     duplicatePad(from, to) {

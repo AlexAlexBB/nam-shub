@@ -397,20 +397,36 @@
   opacity: 0.6;
 }
 
-/* Narrow. A phone is where the 64 px floor matters most: shrinking the pads to
-   56 px would put them under every touch-target guideline on exactly the
-   device that is driven by touch. */
+/* Narrow. On a phone the four columns fix a pad's width at about 85px, and the
+   height is whatever the header, the drawer and the browser's own bars leave.
+   On a typical phone screen that came out near 85x50: a letterbox with room
+   for one short line of text. So here a pad is never shorter than it is wide.
+   When the screen cannot fit four square rows the grid scrolls, which on a
+   touch screen is a flick; a pad too flat to read is no use at any size.
+
+   The side is a quarter of the grid's width less three gaps, read through the
+   container `.app__grid` declares in shell.css. The selectors carry `.app`
+   so they outrank the shell's drawer-open floor of 44px. */
 @media (max-width: 760px) {
-  .pad-grid {
+  .app .app__grid .pad-grid,
+  .app:has(.seq--open) .app__grid .pad-grid {
+    --pad-side: calc((100cqw - 3 * 6px) / 4);
     gap: 6px;
+    height: auto;
+    min-height: 100%;
+    grid-auto-rows: minmax(var(--pad-side), 1fr);
   }
-  .pad {
-    min-height: 64px;
+  .app .app__grid .pad,
+  .app:has(.seq--open) .app__grid .pad {
+    min-height: var(--pad-side);
     padding: 5px 6px 6px;
     gap: 3px 4px;
   }
+  /* A square pad has room for a third line. */
   .pad__text {
     font-size: 0.68rem;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
   }
   /* An 88px pad leaves the loop chip about 52px, and its longest honest
      reading (a 128-beat loop offset by 127.5) wants 58 at desktop tracking.

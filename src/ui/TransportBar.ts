@@ -2,9 +2,9 @@
  * The always-visible header strip.
  *
  * Left to right: beat lamp + BPM field + tempo tools, PLAY / STOP ALL, the four
- * bank tabs, the EDIT / SEQ / FX latches, the master fader, and an overflow menu
- * holding everything that doesn't earn permanent space (accessibility toggles,
- * board save/load/share/import/export).
+ * bank tabs and RANDOMIZE, the EDIT / SEQ / FX latches, the master fader, and an overflow menu
+ * holding everything that doesn't earn permanent space (installing the app,
+ * accessibility toggles, POPULATE, board save/load/share/import/export).
  *
  * Nothing here owns state. Tempo and transport go out through `actions`; the
  * three latches are pure session UI and write the store directly.
@@ -20,6 +20,7 @@ import type { Store } from '../state';
 import { POPULATE_MODES, type PopulateMode } from '../board/populate';
 import { makeButton, makeSlider, makeToggle, section, SyncGroup } from './factory';
 import { relabel } from '../util/dom';
+import type { Installer } from '../app/install';
 import '../styles/transport.css';
 
 /** The transport-facing half of `BoardActions`. */
@@ -50,6 +51,8 @@ export interface TransportActions {
   setFreeTempo?(on: boolean): void;
   /** Overwrite the active bank with generated lines and voices. */
   populateBank(mode: PopulateMode): void;
+  /** Overwrite all four banks, each in a different style. */
+  randomizeBoard(): void;
 }
 
 /** Lamp flash length, ms. */
@@ -76,14 +79,17 @@ const SEQ_PANEL_ID = 'seq-drawer';
 const FX_PANEL_ID = 'fx-panel';
 
 /**
- * How long an armed POPULATE waits for its confirming press before standing
+ * How long an armed POPULATE or RANDOMIZE waits for its confirming press before standing
  * down. Mirrors the inspector's CLEAR_CONFIRM_MS: the same gesture guarding the
  * same kind of loss, and the two should be retuned together.
  */
 const POPULATE_CONFIRM_MS = 3000;
 
-/** What an armed POPULATE button reads, on its face and in its name. */
+/** What an armed POPULATE or RANDOMIZE button reads, on its face and in its name. */
 const ARMED_LABEL = 'SURE?';
+
+const RANDOMIZE_LABEL = 'RANDOMIZE';
+const RANDOMIZE_NAME = 'REPLACE ALL FOUR BANKS, EACH IN A DIFFERENT STYLE';
 
 /** Menu ids must be unique per instance for `aria-controls` to mean anything. */
 let menuSeq = 0;
@@ -144,6 +150,17 @@ export class TransportBar {
   private populateArmed: PopulateMode | null = null;
   private populateTimer = 0;
 
+  private randomizeBtn!: HTMLButtonElement;
+  private randomizeArmed = false;
+  private randomizeTimer = 0;
+
+  /** Absent in tests and hosts with no install story; the APP section stays hidden. */
+  private installer?: Installer;
+  private unsubInstall?: () => void;
+  private appSec!: HTMLElement;
+  private installBtn!: HTMLButtonElement;
+  private installHint!: HTMLElement;
+
   private blurTimer = 0;
 
   private onDocDown = (e: MouseEvent): void => {
@@ -191,10 +208,11 @@ export class TransportBar {
     }, 0);
   };
 
-  constructor(el: HTMLElement, store: Store, actions: TransportActions) {
+  constructor(el: HTMLElement, store: Store, actions: TransportActions, installer?: Installer) {
     this.root = el;
     this.store = store;
     this.actions = actions;
+    this.installer = installer;
 
     this.build();
     // Both above the menu, not on it: Escape and a click outside have to close
@@ -225,6 +243,8 @@ export class TransportBar {
     window.clearTimeout(this.flashTimer);
     window.clearTimeout(this.blurTimer);
     window.clearTimeout(this.populateTimer);
+    window.clearTimeout(this.randomizeTimer);
+    this.unsubInstall?.();
   }
 
   /**
@@ -276,6 +296,7 @@ export class TransportBar {
       this.clockGroup(),
       this.playGroup(),
       this.bankGroup(),
+      this.randomizeGroup(),
       this.latchGroup(),
       this.masterGroup(),
       this.overflow(),
@@ -400,6 +421,55 @@ export class TransportBar {
     return g;
   }
 
+  /**
+   * RANDOMIZE: a new board in one gesture, in reach on a phone without opening
+   * the menu. It overwrites sixty-four pads with no undo, so it takes two
+   * presses, like POPULATE and the inspector's CLEAR.
+   */
+  private randomizeGroup(): HTMLElement {
+    const g = div('tb__group tb__group--randomize');
+    this.randomizeBtn = makeButton({
+      label: RANDOMIZE_LABEL,
+      onClick: () => this.pressRandomize(),
+    }).el as HTMLButtonElement;
+    this.randomizeBtn.classList.add('tb__randomize');
+    this.describeRandomize(false);
+    g.appendChild(this.randomizeBtn);
+    return g;
+  }
+
+  /** Leads with the visible text, for the reason given at `describePopulate`. */
+  private describeRandomize(armed: boolean): void {
+    const name = armed
+      ? `${ARMED_LABEL} — CONFIRM: ${RANDOMIZE_NAME}`
+      : `${RANDOMIZE_LABEL} — ${RANDOMIZE_NAME}`;
+    this.randomizeBtn.title = name;
+    this.randomizeBtn.setAttribute('aria-label', name);
+  }
+
+  private pressRandomize(): void {
+    if (this.randomizeArmed) {
+      this.disarmRandomize();
+      this.actions.randomizeBoard();
+      return;
+    }
+    this.randomizeArmed = true;
+    this.randomizeBtn.textContent = ARMED_LABEL;
+    this.randomizeBtn.classList.add('tb__randomize--armed');
+    this.describeRandomize(true);
+    this.randomizeTimer = window.setTimeout(() => this.disarmRandomize(), POPULATE_CONFIRM_MS);
+  }
+
+  private disarmRandomize(): void {
+    window.clearTimeout(this.randomizeTimer);
+    this.randomizeTimer = 0;
+    if (!this.randomizeArmed) return;
+    this.randomizeArmed = false;
+    this.randomizeBtn.textContent = RANDOMIZE_LABEL;
+    this.randomizeBtn.classList.remove('tb__randomize--armed');
+    this.describeRandomize(false);
+  }
+
   private latchGroup(): HTMLElement {
     const g = div('tb__group tb__group--latch');
     const latch = (
@@ -505,6 +575,7 @@ export class TransportBar {
     this.moreBtn.addEventListener('click', () => this.openMenu(this.menu.hidden));
 
     this.menu.append(
+      this.appSection(),
       this.displaySection(),
       this.clockSection(),
       this.outputSection(),
@@ -609,6 +680,38 @@ export class TransportBar {
     btn.textContent = spec.label;
     btn.classList.remove('tb__populate--armed');
     this.describePopulate(btn, mode, false);
+  }
+
+  /**
+   * APP: install to a home screen or desktop. First in the menu because it is
+   * the one thing here a newcomer might come looking for, and hidden whenever
+   * there is nothing to offer (already installed, or a browser that cannot).
+   */
+  private appSection(): HTMLElement {
+    this.installBtn = makeButton({
+      label: 'INSTALL',
+      onClick: () => void this.installer?.install(),
+    }).el as HTMLButtonElement;
+    this.installBtn.classList.add('tb__install', 'ctl-btn--wide');
+    const name = 'INSTALL — ADD NAM-SHUB TO THIS DEVICE AS AN APP';
+    this.installBtn.title = name;
+    this.installBtn.setAttribute('aria-label', name);
+
+    this.installHint = document.createElement('p');
+    this.installHint.className = 'tb__install-hint';
+    this.installHint.textContent = 'TO INSTALL: TAP SHARE, THEN ADD TO HOME SCREEN.';
+
+    this.appSec = section('APP', [this.installBtn, this.installHint]);
+    this.unsubInstall = this.installer?.subscribe(() => this.syncInstall());
+    this.syncInstall();
+    return this.appSec;
+  }
+
+  private syncInstall(): void {
+    const state = this.installer?.state() ?? 'unavailable';
+    this.appSec.hidden = state === 'installed' || state === 'unavailable';
+    this.installBtn.hidden = state !== 'prompt';
+    this.installHint.hidden = state !== 'ios';
   }
 
   private displaySection(): HTMLElement {

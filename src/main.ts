@@ -17,8 +17,9 @@ import { AudioEngine } from './audio/AudioEngine';
 import { boot } from './app/boot';
 import { hydrate } from './app/hydrate';
 import { createNotifier } from './app/notifier';
+import { watchInstall, type Installer } from './app/install';
 
-function start(bootBtn: HTMLButtonElement): void {
+function start(bootBtn: HTMLButtonElement, installer: Installer): void {
   // Read the hash before anything can navigate, but do the decoding off the
   // critical path: the user may click ENERGIZE while it is still inflating.
   const hydration = hydrate();
@@ -43,9 +44,16 @@ function start(bootBtn: HTMLButtonElement): void {
     const unlocking = audio.unlock();
     bootBtn.disabled = true;
 
-    void boot(audio, unlocking, hydration, notify, () => {
-      mounted = true;
-    }).catch((err) => {
+    void boot(
+      audio,
+      unlocking,
+      hydration,
+      notify,
+      () => {
+        mounted = true;
+      },
+      installer,
+    ).catch((err) => {
       const reason = (err as Error)?.message ?? 'UNKNOWN FAULT';
       console.error('[nam-shub] boot failed', err);
       notify(`BOOT FAILED: ${reason}`);
@@ -81,4 +89,8 @@ function start(bootBtn: HTMLButtonElement): void {
 
 const bootButton = document.getElementById('boot-btn');
 // Absent when this module is imported without the page shell.
-if (bootButton instanceof HTMLButtonElement) start(bootButton);
+if (bootButton instanceof HTMLButtonElement) {
+  // Before the ENERGIZE press, not after: the browser's install offer can
+  // arrive while the gate is still up, and it is not sent twice.
+  start(bootButton, watchInstall());
+}

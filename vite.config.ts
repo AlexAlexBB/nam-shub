@@ -236,9 +236,13 @@ export default defineConfig({
         ],
       },
       manifest: {
+        // A stable identity for the installed app, so a later change to
+        // start_url does not make browsers treat it as a different app.
+        id: './',
         name: 'NAM-SHUB',
         short_name: 'NAM-SHUB',
         description: 'Tempo-locked incantation soundboard',
+        categories: ['music', 'entertainment'],
         theme_color: '#0a0a0a',
         background_color: '#0a0a0a',
         display: 'standalone',

@@ -488,7 +488,8 @@ export function defaultSession(): SessionState {
   return {
     // The drawer opens with the app: the sequencer is a second playing surface,
     // not a feature you have to find. Session state is never persisted, so this
-    // default is what "on load" means.
+    // default is what "on load" means, except on a phone, where boot collapses
+    // it to give the pads the screen.
     playing: false,
     activeBank: 0,
     editLatch: false,

@@ -23,6 +23,10 @@ import {
   gibberishAffinity,
   isForbiddenWord,
   planPopulate,
+  planBoard,
+  populatedBoard,
+  patternHasSteps,
+  starterRows,
   FORBIDDEN_WORDS,
   SAFE_FALLBACK_WORDS,
   SYLLABLE_STOCK,
@@ -33,7 +37,7 @@ import {
   makeLexicon,
   type PopulateMode,
 } from '../src/board/populate';
-import { BANK_SIZE } from '../src/state';
+import { BANK_SIZE, PAD_COUNT, defaultBoardState } from '../src/state';
 import { VOICE_PRESETS, presetById } from '../src/ui/voicePresets';
 import { makeRng } from '../src/util/rng';
 
@@ -1213,5 +1217,142 @@ describe('numbers vocabulary ownership', () => {
         .map((t) => t.replace(/[.?]+$/, '')),
     );
     for (const literal of NUMBERS_LITERALS) expect(spoken.has(literal), literal).toBe(true);
+  });
+});
+
+describe('planBoard', () => {
+  const neural = (id: string): boolean => presetById(id)?.engineId === 'kokoro';
+
+  it('plans four banks of sixteen, each in a different style', () => {
+    for (let seed = 1; seed <= 50; seed++) {
+      const plan = planBoard(makeRng(seed));
+      expect(plan).toHaveLength(PAD_COUNT / BANK_SIZE);
+      expect(new Set(plan.map((b) => b.mode)).size, `seed ${seed}`).toBe(plan.length);
+      for (const bank of plan) expect(bank.pads).toHaveLength(BANK_SIZE);
+    }
+  });
+
+  it('varies which styles it picks across seeds', () => {
+    const seen = new Set<string>();
+    for (let seed = 1; seed <= 50; seed++)
+      for (const b of planBoard(makeRng(seed))) seen.add(b.mode);
+    expect(seen.size).toBe(MODES.length);
+  });
+
+  it('never casts the neural voice, whose first use is a large download', () => {
+    for (let seed = 1; seed <= 200; seed++) {
+      for (const bank of planBoard(makeRng(seed))) {
+        expect(
+          bank.pads.filter((e) => neural(e.presetId)),
+          `seed ${seed}`,
+        ).toEqual([]);
+      }
+    }
+  });
+
+  it('still casts the neural voice in an ordinary bank fill', () => {
+    let cast = false;
+    for (let seed = 1; seed <= 200 && !cast; seed++) {
+      for (const mode of MODES) {
+        if (planPopulate(mode, makeRng(seed)).some((e) => neural(e.presetId))) cast = true;
+      }
+    }
+    expect(cast).toBe(true);
+  });
+
+  it('avoids the lines it is told to avoid', () => {
+    const first = planBoard(makeRng(3));
+    const used = new Map(first.map((b) => [b.mode, new Set(b.pads.map((e) => e.text))]));
+    const second = planBoard(makeRng(3), { excludeFor: (mode) => used.get(mode) });
+    for (const bank of second) {
+      if (bank.mode === 'alien' || bank.mode === 'numbers') continue;
+      const avoided = used.get(bank.mode);
+      if (!avoided) continue;
+      expect(
+        bank.pads.filter((e) => avoided.has(e.text)),
+        bank.mode,
+      ).toEqual([]);
+    }
+  });
+});
+
+describe('populatedBoard', () => {
+  it('fills every pad with a line and the voice its plan names', () => {
+    const board = populatedBoard(makeRng(11));
+    const plan = planBoard(makeRng(11));
+    expect(board.pads).toHaveLength(PAD_COUNT);
+    board.pads.forEach((pad, i) => {
+      const entry = plan[Math.floor(i / BANK_SIZE)].pads[i % BANK_SIZE];
+      const preset = presetById(entry.presetId)!;
+      expect(pad.text, pad.id).toBe(entry.text);
+      expect(pad.engineId, pad.id).toBe(preset.engineId);
+      expect(pad.params, pad.id).toEqual(preset.params);
+    });
+  });
+
+  it('copies preset blocks rather than sharing them with the preset table', () => {
+    const board = populatedBoard(makeRng(11));
+    for (const pad of board.pads) {
+      const preset = VOICE_PRESETS.find((p) => p.params === pad.params);
+      expect(preset, pad.id).toBeUndefined();
+    }
+  });
+
+  it('leaves everything but the voices, lines and pattern lanes at their defaults', () => {
+    const board = populatedBoard(makeRng(11));
+    const blank = defaultBoardState();
+    expect(board.pattern.stepCount).toBe(blank.pattern.stepCount);
+    expect(board.pattern.stepBeats).toBe(blank.pattern.stepBeats);
+    expect(board.effects).toEqual(blank.effects);
+    expect(board.tempo).toBe(blank.tempo);
+    board.pads.forEach((pad, i) => expect(pad.loop, pad.id).toEqual(blank.pads[i].loop));
+  });
+
+  it('starts bank A with a starter pattern, so PLAY does something', () => {
+    const board = populatedBoard(makeRng(11));
+    expect(patternHasSteps(board.pattern)).toBe(true);
+    const lanes = Object.keys(board.pattern.rows);
+    expect(lanes).toHaveLength(4);
+    for (const id of lanes) expect(Number(id.slice(1))).toBeLessThan(BANK_SIZE);
+  });
+});
+
+describe('starterRows', () => {
+  const pads = (texts: string[]) => texts.map((text, i) => ({ id: `p${i}`, text }));
+
+  it('gives the four shortest lines a lane each, listed in slot order', () => {
+    const rows = starterRows(
+      pads(['a long line here', 'ab', 'abcdef', 'a', 'abcd', 'another long line']),
+      16,
+    );
+    expect(Object.keys(rows)).toEqual(['p1', 'p2', 'p3', 'p4']);
+  });
+
+  it('puts the shortest line on the downbeats', () => {
+    const rows = starterRows(pads(['abcd', 'ab', 'abc', 'a']), 16);
+    expect(rows.p3.flatMap((on, i) => (on ? [i] : []))).toEqual([0, 8]);
+    expect(rows.p1.flatMap((on, i) => (on ? [i] : []))).toEqual([4, 12]);
+  });
+
+  it('repeats the two-bar cell across a longer pattern and cuts it for a shorter one', () => {
+    const long = starterRows(pads(['a']), 32);
+    expect(long.p0.flatMap((on, i) => (on ? [i] : []))).toEqual([0, 8, 16, 24]);
+    const short = starterRows(pads(['a']), 4);
+    expect(short.p0).toEqual([true, false, false, false]);
+  });
+
+  it('skips empty pads', () => {
+    expect(Object.keys(starterRows(pads(['', 'x', '  ']), 16))).toEqual(['p1']);
+  });
+});
+
+describe('patternHasSteps', () => {
+  it('is false for no lanes and for lanes with every step off', () => {
+    const pattern = defaultBoardState().pattern;
+    expect(patternHasSteps(pattern)).toBe(false);
+    pattern.rows.p0 = Array.from({ length: 16 }, () => false);
+    expect(patternHasSteps(pattern)).toBe(false);
+    pattern.rows.p0[3] = true;
+    expect(patternHasSteps(pattern)).toBe(true);
   });
 });

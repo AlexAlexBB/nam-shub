@@ -3,6 +3,7 @@ import { TransportBar } from '../src/ui/TransportBar';
 import { FxPanel } from '../src/ui/FxPanel';
 import { Store, defaultState, EFFECT_ORDER } from '../src/state';
 import { POPULATE_MODES } from '../src/board/populate';
+import type { InstallState } from '../src/app/install';
 
 let el: HTMLElement;
 let store: Store;
@@ -1065,5 +1066,106 @@ describe('TransportBar — POPULATE', () => {
     bar.destroy();
     // A timer still holding the element would touch DOM the bar no longer owns.
     expect(() => vi.advanceTimersByTime(5000)).not.toThrow();
+  });
+});
+
+describe('RANDOMIZE', () => {
+  const button = () => el.querySelector('.tb__randomize') as HTMLButtonElement;
+
+  beforeEach(() => {
+    actions.randomizeBoard = vi.fn();
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('sits in the header, not in the menu', () => {
+    mount(el, actions);
+    expect(button()).not.toBeNull();
+    expect(el.querySelector('.tb__menu')!.contains(button())).toBe(false);
+  });
+
+  it('arms on the first press and replaces the board on the second', () => {
+    mount(el, actions);
+    button().click();
+    expect(actions.randomizeBoard).not.toHaveBeenCalled();
+    expect(button().textContent).toBe('SURE?');
+    expect(button().getAttribute('aria-label')!.startsWith('SURE?')).toBe(true);
+    button().click();
+    expect(actions.randomizeBoard).toHaveBeenCalledTimes(1);
+    expect(button().textContent).toBe('RANDOMIZE');
+  });
+
+  it('stands down if the second press does not come', () => {
+    mount(el, actions);
+    button().click();
+    vi.advanceTimersByTime(3000);
+    expect(button().textContent).toBe('RANDOMIZE');
+    button().click();
+    expect(actions.randomizeBoard).not.toHaveBeenCalled();
+  });
+
+  it('leads its accessible name with the visible label', () => {
+    mount(el, actions);
+    expect(button().getAttribute('aria-label')!.startsWith('RANDOMIZE')).toBe(true);
+  });
+});
+
+describe('APP section', () => {
+  function fakeInstaller(initial: InstallState) {
+    let state = initial;
+    const listeners = new Set<() => void>();
+    return {
+      state: () => state,
+      install: vi.fn(async () => true),
+      subscribe: (fn: () => void) => {
+        listeners.add(fn);
+        return () => listeners.delete(fn);
+      },
+      set(next: InstallState) {
+        state = next;
+        listeners.forEach((fn) => fn());
+      },
+    };
+  }
+  const section = () => el.querySelector('.tb__install')!.closest('section') as HTMLElement;
+  const installBtn = () => el.querySelector('.tb__install') as HTMLButtonElement;
+  const hint = () => el.querySelector('.tb__install-hint') as HTMLElement;
+
+  it('is hidden with no installer, and when there is nothing to offer', () => {
+    const bar = new TransportBar(el, store, actions);
+    bars.push(bar);
+    expect(section().hidden).toBe(true);
+    bar.destroy();
+    bars.pop();
+    document.body.innerHTML = '<header id="t"></header>';
+    el = document.getElementById('t')!;
+    bars.push(new TransportBar(el, store, actions, fakeInstaller('unavailable')));
+    expect(section().hidden).toBe(true);
+  });
+
+  it('offers INSTALL when the browser will prompt, and asks it to', () => {
+    const installer = fakeInstaller('prompt');
+    bars.push(new TransportBar(el, store, actions, installer));
+    expect(section().hidden).toBe(false);
+    expect(installBtn().hidden).toBe(false);
+    expect(hint().hidden).toBe(true);
+    installBtn().click();
+    expect(installer.install).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives the Share-sheet steps on iOS instead of a button', () => {
+    bars.push(new TransportBar(el, store, actions, fakeInstaller('ios')));
+    expect(section().hidden).toBe(false);
+    expect(installBtn().hidden).toBe(true);
+    expect(hint().hidden).toBe(false);
+  });
+
+  it('goes away once the app is installed', () => {
+    const installer = fakeInstaller('prompt');
+    bars.push(new TransportBar(el, store, actions, installer));
+    installer.set('installed');
+    expect(section().hidden).toBe(true);
   });
 });

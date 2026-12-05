@@ -198,7 +198,8 @@
    Three things share the bottom of a phone, and the model is one floor with
    two sheets over it:
 
-   - The drawer is the floor. It stays a shell row, and it is open from boot.
+   - The drawer is the floor. It stays a shell row, and it starts collapsed
+     here (app/boot.ts), so the pads get the screen until it is asked for.
    - The inspector sheet and the FX rack both come up over it. A sheet that
      stood down for the drawer would make tapping a pad do nothing at all on a
      phone, since the drawer opens with the app.
@@ -240,6 +241,8 @@
 
   .app__grid {
     padding: 10px 10px 16px;
+    /* The pads size themselves off this width; see grid.css. */
+    container-type: inline-size;
   }
   /* Room for the collapsed strip, so the last row of pads can still be
      scrolled out from under it. Only while there is a strip, and only while the

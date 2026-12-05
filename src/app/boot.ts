@@ -26,6 +26,7 @@ import { createPrerenderer } from './prerender';
 import { startFrameLoop } from './frame';
 import type { Notify } from './notifier';
 import type { Hydration } from './hydrate';
+import type { Installer } from './install';
 import { Transport } from '../transport/Transport';
 import { Scheduler } from '../transport/Scheduler';
 import { LoopManager } from '../transport/loops';
@@ -63,6 +64,7 @@ export async function boot(
   hydration: Promise<Hydration>,
   notify: Notify,
   onMounted: () => void,
+  installer?: Installer,
 ): Promise<void> {
   const status = (message: string): void => {
     const el = document.getElementById('boot-status');
@@ -83,6 +85,12 @@ export async function boot(
     // No media query says "no strobing", and someone who has asked for less
     // motion is not asking for a flashing lamp either.
     store.state.session.reduceFlashing = true;
+  }
+  // A phone starts with the sequencer drawer collapsed. Open, it takes a third
+  // of a phone screen from the pads, and the pads are what a first visit is
+  // for. Same breakpoint as the phone layout in shell.css.
+  if (typeof matchMedia === 'function' && matchMedia('(max-width: 760px)').matches) {
+    store.state.session.seqDrawerOpen = false;
   }
   // Once per session: the write is retried on every edit, and a quota that is
   // full stays full, so repeating this would be a permanent banner.
@@ -252,7 +260,7 @@ export async function boot(
   onMounted();
 
   const transportBarEl = document.getElementById('transport-bar')!;
-  const transportBar = new TransportBar(transportBarEl, store, actions);
+  const transportBar = new TransportBar(transportBarEl, store, actions, installer);
   const grid = new Grid(document.getElementById('grid')!, store, actions);
 
   // The scope goes at the top of the inspector rail, but the Inspector rebuilds

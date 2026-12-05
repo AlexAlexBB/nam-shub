@@ -28,8 +28,16 @@
  * function of nothing but a mode and an rng is worth the layering wrinkle.)
  */
 
-import { BANK_SIZE } from '../state';
-import { VOICE_PRESETS, type VoicePreset } from '../ui/voicePresets';
+import {
+  BANK_SIZE,
+  PAD_COUNT,
+  defaultBoardState,
+  type Board,
+  type Pad,
+  type PadId,
+  type SequencerPattern,
+} from '../state';
+import { VOICE_PRESETS, presetById, presetFields, type VoicePreset } from '../ui/voicePresets';
 import type { Rng } from '../util/rng';
 
 /**
@@ -1603,13 +1611,17 @@ function shuffled<T>(items: readonly T[], rng: Rng): T[] {
  * mode's role mix, distinct wherever the table allows, and shuffled so the mix
  * is not legible as a pattern down the bank.
  */
-export function drawVoices(mode: PopulateMode, rng: Rng): string[] {
+export function drawVoices(
+  mode: PopulateMode,
+  rng: Rng,
+  usable: (p: VoicePreset) => boolean = ANY_VOICE,
+): string[] {
   const weight = sharpened(VOICE_BIAS[mode]);
   const taken = new Set<string>();
   const palette: VoicePreset[] = [];
 
   const take = (pool: (p: VoicePreset) => boolean, count: number): void => {
-    const candidates = VOICE_PRESETS.filter((p) => pool(p) && !taken.has(p.id));
+    const candidates = VOICE_PRESETS.filter((p) => usable(p) && pool(p) && !taken.has(p.id));
     for (const preset of takeDistinct(rng, candidates, count, weight)) {
       taken.add(preset.id);
       palette.push(preset);
@@ -1629,7 +1641,7 @@ export function drawVoices(mode: PopulateMode, rng: Rng): string[] {
   // legible as a pattern down the bank.
   const cast = shuffled(palette, rng);
   const pads = Array.from({ length: BANK_SIZE }, (_, i) => cast[i % cast.length]);
-  return shuffled(enforceFloor(mode, pads, rng), rng).map((p) => p.id);
+  return shuffled(enforceFloor(mode, pads, rng, usable), rng).map((p) => p.id);
 }
 
 /**
@@ -1637,7 +1649,12 @@ export function drawVoices(mode: PopulateMode, rng: Rng): string[] {
  * wildcard slots are the leak this closes; the swap keeps their variety
  * everywhere it does not collide with the floor.
  */
-function enforceFloor(mode: PopulateMode, pads: VoicePreset[], rng: Rng): VoicePreset[] {
+function enforceFloor(
+  mode: PopulateMode,
+  pads: VoicePreset[],
+  rng: Rng,
+  usable: (p: VoicePreset) => boolean,
+): VoicePreset[] {
   const cap = MAX_DESTROYED[mode];
   if (cap === undefined) return pads;
   const excess = pads.filter(VOICE_POOLS.destroyed).length - cap;
@@ -1647,7 +1664,7 @@ function enforceFloor(mode: PopulateMode, pads: VoicePreset[], rng: Rng): VoiceP
   const weight = sharpened(VOICE_BIAS[mode]);
   const replacements = takeDistinct(
     rng,
-    VOICE_PRESETS.filter((p) => !VOICE_POOLS.destroyed(p) && !chosen.has(p.id)),
+    VOICE_PRESETS.filter((p) => usable(p) && !VOICE_POOLS.destroyed(p) && !chosen.has(p.id)),
     excess,
     weight,
   );
@@ -1739,6 +1756,13 @@ export interface PopulateOptions {
    * remembering anything.
    */
   exclude?: ReadonlySet<string>;
+  /**
+   * Whether the neural voice may be cast. Defaults to true. A fill nobody asked
+   * for (the first visit, or a whole-board re-roll) leaves it out, because its
+   * first use downloads an 80 MB model, which is not something to start on a
+   * phone without being asked.
+   */
+  neural?: boolean;
 }
 
 /**
@@ -1756,6 +1780,99 @@ export function planPopulate(mode: PopulateMode, rng: Rng, opts: PopulateOptions
       ? distinctFrom(BANK_SIZE, rng, numbersBroadcast, exclude)
       : alienFill(BANK_SIZE, rng, exclude);
 
-  const voices = drawVoices(mode, rng);
+  const usable = opts.neural === false ? NOT_NEURAL : ANY_VOICE;
+  const voices = drawVoices(mode, rng, usable);
   return texts.map((text, i) => ({ text, presetId: voices[i] }));
+}
+
+const ANY_VOICE = (): boolean => true;
+const NOT_NEURAL = (p: VoicePreset): boolean => p.engineId !== 'kokoro';
+
+const BANK_COUNT = PAD_COUNT / BANK_SIZE;
+
+/** One bank of a whole-board plan: its style, and its pads in slot order. */
+export interface BankPlan {
+  mode: PopulateMode;
+  pads: PadPlan[];
+}
+
+export interface BoardPlanOptions {
+  /** The lines to avoid for a given mode; see `PopulateOptions.exclude`. */
+  excludeFor?: (mode: PopulateMode) => ReadonlySet<string> | undefined;
+}
+
+/**
+ * Plan every bank at once, each in a different style, in bank order. The
+ * styles are drawn without replacement, so a board never has two banks of the
+ * same thing. The neural voice is left out; see `PopulateOptions.neural`.
+ */
+export function planBoard(rng: Rng, opts: BoardPlanOptions = {}): BankPlan[] {
+  const modes = shuffled(
+    POPULATE_MODES.map((m) => m.id),
+    rng,
+  ).slice(0, BANK_COUNT);
+  return modes.map((mode) => ({
+    mode,
+    pads: planPopulate(mode, rng, { exclude: opts.excludeFor?.(mode), neural: false }),
+  }));
+}
+
+/**
+ * The starter groove, one lane per entry, as step indexes into a two-bar cell
+ * of sixteen eighth notes: the downbeats, the backbeats, and two off-beat
+ * answers. Sparse on purpose, because every hit is a whole spoken line.
+ */
+const STARTER_CELL: readonly (readonly number[])[] = [[0, 8], [4, 12], [6], [11]];
+const STARTER_CELL_STEPS = 16;
+
+/** Whether any lane of the pattern has a step switched on. */
+export function patternHasSteps(pattern: SequencerPattern): boolean {
+  return Object.values(pattern.rows).some((row) => row.includes(true));
+}
+
+/**
+ * Starter lanes for a pattern that has none, built from the given pads (one
+ * bank, in slot order). The shortest lines get the lanes, because a short line
+ * sits in a groove and a long one smears across it; the shortest of all gets
+ * the busiest lane. The cell repeats to fill `stepCount`, or is cut short by it.
+ * Lanes come back in slot order, which is the order the drawer lists them.
+ */
+export function starterRows(
+  pads: readonly Pick<Pad, 'id' | 'text'>[],
+  stepCount: number,
+): Record<PadId, boolean[]> {
+  const voiced = pads.filter((pad) => pad.text.trim() !== '');
+  const byLength = voiced
+    .map((pad, slot) => ({ pad, slot }))
+    .sort((a, b) => a.pad.text.length - b.pad.text.length || a.slot - b.slot)
+    .slice(0, STARTER_CELL.length);
+  const lanes = byLength.map((entry, lane) => ({ ...entry, hits: STARTER_CELL[lane] }));
+  lanes.sort((a, b) => a.slot - b.slot);
+  const rows: Record<PadId, boolean[]> = {};
+  for (const { pad, hits } of lanes) {
+    rows[pad.id] = Array.from({ length: stepCount }, (_, i) =>
+      hits.includes(i % STARTER_CELL_STEPS),
+    );
+  }
+  return rows;
+}
+
+/**
+ * A fresh board with every bank already filled, for a first visit: an empty
+ * grid gives a newcomer nothing to press. Bank A also gets a starter pattern so
+ * PLAY does something straight away. Loops and the effects stay at their
+ * defaults.
+ */
+export function populatedBoard(rng: Rng): Board {
+  const board = defaultBoardState();
+  for (const [bank, plan] of planBoard(rng).entries()) {
+    for (const [slot, entry] of plan.pads.entries()) {
+      const pad = board.pads[bank * BANK_SIZE + slot];
+      const preset = presetById(entry.presetId);
+      pad.text = entry.text;
+      if (preset) Object.assign(pad, presetFields(preset));
+    }
+  }
+  board.pattern.rows = starterRows(board.pads.slice(0, BANK_SIZE), board.pattern.stepCount);
+  return board;
 }

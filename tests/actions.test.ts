@@ -13,7 +13,7 @@ import { Transport } from '../src/transport/Transport';
 import { TapTempo } from '../src/transport/tap';
 import type { LoopStatus } from '../src/transport/loops';
 import { presetById, VOICE_PRESETS } from '../src/ui/voicePresets';
-import { planPopulate } from '../src/board/populate';
+import { planBoard, planPopulate } from '../src/board/populate';
 import { makeRng } from '../src/util/rng';
 import { RenderCache } from '../src/playback/RenderCache';
 import { RenderQueue } from '../src/playback/RenderQueue';
@@ -1492,5 +1492,70 @@ describe('populateBank remembers its last fill', () => {
     expect(bankTexts(h, 1).filter((t) => bankA.includes(t))).toEqual([]);
     // And bank A is untouched by the second press.
     expect(bankTexts(h, 0)).toEqual(bankA);
+  });
+});
+
+describe('randomizeBoard', () => {
+  const bankTexts = (bank: number) =>
+    h.store.state.board.pads.slice(bank * BANK_SIZE, (bank + 1) * BANK_SIZE).map((p) => p.text);
+
+  it('fills all four banks with the plan its seed names', () => {
+    const plan = planBoard(makeRng(POPULATE_SEED));
+    h.actions.randomizeBoard();
+    plan.forEach((bank, i) => expect(bankTexts(i)).toEqual(bank.pads.map((e) => e.text)));
+  });
+
+  it('requests one render per pad, the bank on screen first', () => {
+    h.store.set((s) => {
+      s.session.activeBank = 2;
+    });
+    h.actions.randomizeBoard();
+    const asked = h.renders.request.mock.calls.map((c) => (c[0] as { id: PadId }).id);
+    expect(new Set(asked).size).toBe(asked.length);
+    expect(asked).toHaveLength(64);
+    expect(
+      asked
+        .slice(0, BANK_SIZE)
+        .every((id) => Number(id.slice(1)) >= 32 && Number(id.slice(1)) < 48),
+    ).toBe(true);
+  });
+
+  it('keeps every loop block, as a bank fill does', () => {
+    h.store.set((s) => {
+      s.board.pads[40].loop = { ...s.board.pads[40].loop, value: 8, offsetBeats: 2 };
+    });
+    const before = h.store.state.board.pads.map((p) => ({ ...p.loop }));
+    h.actions.randomizeBoard();
+    h.store.state.board.pads.forEach((pad, i) => expect(pad.loop, pad.id).toEqual(before[i]));
+  });
+
+  it('writes a starter pattern on the bank on screen when the pattern is empty', () => {
+    h.store.set((s) => {
+      s.session.activeBank = 1;
+    });
+    h.actions.randomizeBoard();
+    const lanes = Object.keys(h.store.state.board.pattern.rows).map((id) => Number(id.slice(1)));
+    expect(lanes).toHaveLength(4);
+    for (const index of lanes) expect(Math.floor(index / BANK_SIZE)).toBe(1);
+    expect(Object.values(h.store.state.board.pattern.rows).some((r) => r.includes(true))).toBe(
+      true,
+    );
+  });
+
+  it('leaves a pattern that has steps alone', () => {
+    h.store.set((s) => {
+      s.board.pattern.rows = { p5: Array.from({ length: 16 }, (_, i) => i === 3) };
+    });
+    const before = structuredClone(h.store.state.board.pattern);
+    h.actions.randomizeBoard();
+    expect(h.store.state.board.pattern).toEqual(before);
+  });
+
+  it('names the style of every bank', () => {
+    const plan = planBoard(makeRng(POPULATE_SEED));
+    h.actions.randomizeBoard();
+    const message = h.notify.mock.calls.at(-1)?.[0] as string;
+    expect(message.startsWith('NEW BOARD')).toBe(true);
+    expect(message.split('·')).toHaveLength(plan.length);
   });
 });
