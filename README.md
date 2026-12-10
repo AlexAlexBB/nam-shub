@@ -185,3 +185,11 @@ The grid, transport, scheduler, sequencer and persistence are new here.
 The speech engines are third-party work: SAM, meSpeak / eSpeak NG (GPLv3) and
 Kokoro (Apache-2.0). See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for
 their licenses and where to get their source.
+
+## License
+
+NAM-SHUB's own code is licensed under the GNU General Public License, version 3
+only. See [LICENSE](LICENSE). You may use, change, share and sell it, as long as
+any copy you hand out stays under the same license with its source. The
+third-party engines keep their own licenses. SAM has no clear license, so check
+it before shipping a copy commercially.

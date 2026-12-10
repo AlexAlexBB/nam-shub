@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "type": "module",
   "description": "Tempo-locked soundboard for synthetic speech",
+  "license": "GPL-3.0-only",
   "homepage": "https://nam-shub.2bz.ca",
   "engines": {
     "node": "^20.19.0 || >=22.12.0"

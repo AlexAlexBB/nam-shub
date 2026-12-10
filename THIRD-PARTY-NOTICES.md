@@ -1,8 +1,9 @@
 # Third-Party Notices
 
 NAM-SHUB bundles / loads the following third-party components. This is a
-personal, non-commercial project, published free of charge at
-https://nam-shub.2bz.ca; notices are provided in good faith. No third-party
+personal project, published free of charge at https://nam-shub.2bz.ca. Its own
+code is licensed GPL-3.0 (see [LICENSE](LICENSE)); the components below keep
+their own licenses. Notices are provided in good faith. No third-party
 source is modified: each component below ships exactly as its published npm
 package (sam-js 0.2.1, mespeak 2.0.2, kokoro-js 1.2.1), so the upstream
 projects linked here are the corresponding source for the copies this site
