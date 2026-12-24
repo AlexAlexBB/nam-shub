@@ -83,18 +83,23 @@ export class VoiceManager {
     const at = Math.max(when, this.ctx.currentTime);
     const padGain = this.ensurePad(padId);
     const before = this.voiceCountOf(padId);
-    const live = this.pruneEnded(padId, at);
+    const live = this.pruneEnded(padId);
+    // The retrigger rule answers to what is sounding at `at`, which for a hit
+    // the scheduler booked ahead of the clock is later than now. A voice that
+    // falls silent in between is no obstacle to it, but stays on the books
+    // until it does, so a stop arriving first can still reach it.
+    const sounding = live.filter((v) => v.endTime > at);
 
-    if (mode === 'skip' && live.length > 0) {
+    if (mode === 'skip' && sounding.length > 0) {
       // Something on this pad is still audible at `at`.
       return false;
     }
     if (mode === 'cut') {
-      for (const v of live) this.choke(v, at);
+      for (const v of sounding) this.choke(v, at);
     } else if (mode === 'overlap') {
       // Choke oldest-first until adding this voice lands back inside the cap.
-      const sounding = live.filter((v) => !v.choked);
-      for (let i = 0; i <= sounding.length - MAX_VOICES_PER_PAD; i++) this.choke(sounding[i], at);
+      const open = sounding.filter((v) => !v.choked);
+      for (let i = 0; i <= open.length - MAX_VOICES_PER_PAD; i++) this.choke(open[i], at);
     }
 
     const env = this.ctx.createGain();
@@ -168,10 +173,16 @@ export class VoiceManager {
   }
 
   /**
-   * Drop the pad's voices that are silent by `at` and return the live remainder
+   * Drop the pad's voices that have already gone silent and return the rest
    * (the pad's live array, so callers can push onto it).
+   *
+   * Measured against the audio clock now, never against a future trigger time.
+   * A voice off the books is out of reach of `stopPad` and `panic`, so one
+   * dropped because it would be silent by a hit booked a lookahead ahead plays
+   * out the rest of its tail through STOP ALL.
    */
-  private pruneEnded(padId: PadId, at: number): Voice[] {
+  private pruneEnded(padId: PadId): Voice[] {
+    const now = this.ctx.currentTime;
     let list = this.voices.get(padId);
     if (!list) {
       list = [];
@@ -179,7 +190,7 @@ export class VoiceManager {
       return list;
     }
     for (const v of [...list]) {
-      if (v.endTime <= at) this.detach(v);
+      if (v.endTime <= now) this.detach(v);
     }
     return list;
   }

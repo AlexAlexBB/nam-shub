@@ -365,3 +365,59 @@ describe('EffectsRack.applyEffect dirty-check', () => {
     expect(paramSpy.mock.calls.length).toBe(afterFirst + 1);
   });
 });
+
+describe('non-finite params never reach an AudioParam', () => {
+  // A NaN or infinite value on a biquad or gain param silences the whole graph
+  // for the rest of the session, so every write must land on a finite number.
+  type Node = { setParam: (k: string, v: number) => void; setWet: (w: number) => void };
+
+  async function rig() {
+    const c = ctx();
+    const rack = new EffectsRack(c);
+    await rack.init();
+    const nodes = (rack as unknown as { nodes: Map<string, Node> }).nodes;
+    const made = <T>(factory: unknown) =>
+      (factory as ReturnType<typeof vi.fn>).mock.results.map((r) => r.value as T);
+    // Every value any effect has ever written to any AudioParam.
+    const writes = () =>
+      [c.createGain, c.createBiquadFilter, c.createDelay, c.createOscillator]
+        .flatMap((factory) => made<Record<string, unknown>>(factory))
+        .flatMap((node) => Object.values(node))
+        .filter((p): p is MockParam => typeof (p as MockParam)?.setTargetAtTime === 'function')
+        .flatMap((p) => [
+          p.value,
+          ...(p.setTargetAtTime as ReturnType<typeof vi.fn>).mock.calls.map((a) => a[0]),
+        ]);
+    return { c, nodes, made, writes };
+  }
+
+  it.each([NaN, Infinity, -Infinity])('setParam(%s) falls back to the range floor', async (bad) => {
+    const { c, nodes, made, writes } = await rig();
+    const biquads = made<MockBiquad>(c.createBiquadFilter);
+    const lowpass = biquads.find((b) => b.type === 'lowpass')!;
+    const bands = biquads.filter((b) => b.type === 'bandpass');
+    const delay = made<MockDelay>(c.createDelay)[0];
+    const osc = made<MockOsc>(c.createOscillator)[0];
+
+    nodes.get('filter')!.setParam('cutoff', bad);
+    nodes.get('filter')!.setParam('resonance', bad);
+    nodes.get('delay')!.setParam('time', bad);
+    nodes.get('delay')!.setParam('feedback', bad);
+    nodes.get('ringmod')!.setParam('frequency', bad);
+    nodes.get('formant')!.setParam('shift', bad);
+    for (const node of nodes.values()) node.setParam('bits', bad);
+
+    expect(lowpass.frequency.value).toBe(20);
+    expect(lowpass.Q.value).toBe(0.0001);
+    expect(delay.delayTime.value).toBe(0);
+    expect(osc.frequency.value).toBe(0);
+    expect(bands.map((b) => b.frequency.value)).toEqual([350, 610, 1300]); // shift -12
+    expect(writes().every(Number.isFinite)).toBe(true);
+  });
+
+  it.each([NaN, Infinity, -Infinity])('setWet(%s) never writes a non-finite gain', async (bad) => {
+    const { nodes, writes } = await rig();
+    for (const node of nodes.values()) node.setWet(bad);
+    expect(writes().every(Number.isFinite)).toBe(true);
+  });
+});

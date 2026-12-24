@@ -69,8 +69,9 @@ that executes on whoever hears it.
   at once, each in a different style, and a first visit opens on a board
   filled the same way. When the sequencer has no steps on, both also write a
   short starter groove over four pads of the bank on screen.
-- **Boards** autosave. Named boards save and load, a whole board fits in a
-  compressed `#rb1:` URL, and JSON imports and exports.
+- **Boards** autosave. Named boards save, load and delete, NEW BOARD starts a
+  blank one, a whole board fits in a compressed `#rb1:` URL, and JSON imports
+  and exports.
 - **Installable PWA.** The app shell, SAM and meSpeak are precached, so it
   opens and plays offline after one visit. INSTALL at the top of the •••
   menu adds it to a desktop or home screen where the browser allows it; on an

@@ -19,3 +19,12 @@ export const LATE_SNAP_BEATS = 0.15;
  * slop.
  */
 export const MAX_LAUNCH_LATENESS = 2;
+
+/**
+ * How late a running loop's next repeat may be dragged into the window. A tempo
+ * rise or a RE-SYNC moves the grid under a horizon already committed, so a slot
+ * can land up to a lookahead (0.12 s) behind it without ever having sounded.
+ * Only a moved grid earns this: a slot lost to a stall is skipped however small
+ * its lateness. See `collectSync`.
+ */
+export const MAX_SLOT_LATENESS = 0.15;

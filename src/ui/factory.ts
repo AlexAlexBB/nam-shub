@@ -241,3 +241,39 @@ export function label(text: string): HTMLElement {
   el.textContent = text;
   return el;
 }
+
+/**
+ * A second click sooner than this is the tail of a double-click, not a yes.
+ * Windows calls anything up to 500 ms a double-click by default.
+ */
+const DOUBLE_CLICK_MS = 500;
+
+/**
+ * What every two-press button shares. Its label is the whole feedback, so
+ * it has to be spoken when it changes; and focus leaving it while armed stands
+ * it down, the same "I did not mean that" as the menu closing. A pointer that
+ * never focused the button (Safari and Firefox on macOS do not focus on click)
+ * still has the timeout.
+ *
+ * Two presses have to be two decisions. A held Enter repeats the click, which
+ * would arm, confirm, and on DELETE carry on through the next boards; and a
+ * double-click is one gesture. Neither gets as far as the button's handler.
+ */
+export function wireConfirm(btn: HTMLButtonElement, standDown: () => void): void {
+  btn.setAttribute('aria-live', 'polite');
+  btn.addEventListener('blur', standDown);
+  btn.addEventListener('keydown', (e) => {
+    if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault();
+  });
+  let lastClick = -Infinity;
+  btn.addEventListener(
+    'click',
+    (e) => {
+      const gap = e.timeStamp - lastClick;
+      lastClick = e.timeStamp;
+      // `detail` counts pointer clicks in a run; keyboard clicks carry 0.
+      if (e.detail > 1 && gap < DOUBLE_CLICK_MS) e.stopImmediatePropagation();
+    },
+    { capture: true },
+  );
+}

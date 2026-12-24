@@ -966,8 +966,14 @@ describe('glitch rate model', () => {
     // `stepGlitch` only chooses a clock and a running rule; the arithmetic
     // underneath is `pollGlitch`'s, so the two must agree exactly.
     const clock = { beat: 8, seconds: 8 };
-    expect(stepGlitch(bars(1), 8, true, clock)).toEqual(pollGlitch(bars(1), 8, 8));
-    expect(stepGlitch(free(2), 8, true, clock)).toEqual(pollGlitch(free(2), 8, 8));
+    const unwrap = (s: { fire: boolean; cursor: { due: number } | null }) => ({
+      fire: s.fire,
+      due: s.cursor?.due ?? null,
+    });
+    const b = stepGlitch(bars(1), { due: 8, mode: 'bars' }, true, clock);
+    const f = stepGlitch(free(2), { due: 8, mode: 'free' }, true, clock);
+    expect(unwrap(b)).toEqual(pollGlitch(bars(1), 8, 8));
+    expect(unwrap(f)).toEqual(pollGlitch(free(2), 8, 8));
   });
 
   it('runs the two modes off the same cursor arithmetic at every ladder entry', () => {
@@ -988,47 +994,86 @@ describe("stepGlitch — the sweep's glitch step", () => {
     beat,
     seconds,
   });
+  const inBars = (due: number) => ({ due, mode: 'bars' as const });
+  const inSeconds = (due: number) => ({ due, mode: 'free' as const });
 
   it('does nothing at all while the mode is disarmed', () => {
     for (const mode of ['bars', 'free'] as const) {
       const off = { ...defaultGlitchConfig(), mode, enabled: false };
-      expect(stepGlitch(off, 8, true, clock(99, 99)), mode).toEqual({ fire: false, due: null });
+      const cursor = { due: 8, mode };
+      expect(stepGlitch(off, cursor, true, clock(99, 99)), mode).toEqual({
+        fire: false,
+        cursor: null,
+      });
     }
   });
 
   it('counts BAR LOCK in beats and FREE RUN in seconds', () => {
     // The clocks are deliberately far apart, so reading the wrong one cannot
     // pass by coincidence.
-    expect(stepGlitch(bars(1), 4, true, clock(4, 900))).toEqual({ fire: true, due: 8 });
-    expect(stepGlitch(free(1), 4, true, clock(900, 4))).toEqual({ fire: true, due: 5 });
+    expect(stepGlitch(bars(1), inBars(4), true, clock(4, 900))).toEqual({
+      fire: true,
+      cursor: inBars(8),
+    });
+    expect(stepGlitch(free(1), inSeconds(4), true, clock(900, 4))).toEqual({
+      fire: true,
+      cursor: inSeconds(5),
+    });
   });
 
   it('pauses BAR LOCK with the transport and drops its cursor', () => {
     // A bar-locked glitch is a beat-loop as far as STOP is
     // concerned. Dropping the cursor rather than freezing it is what stops a
     // long stop from firing a backlog the moment PLAY comes back.
-    expect(stepGlitch(bars(1), 8, false, clock(8, 8))).toEqual({ fire: false, due: null });
-    expect(stepGlitch(bars(1), 8, false, clock(400, 400))).toEqual({ fire: false, due: null });
+    const off = { fire: false, cursor: null };
+    expect(stepGlitch(bars(1), inBars(8), false, clock(8, 8))).toEqual(off);
+    expect(stepGlitch(bars(1), inBars(8), false, clock(400, 400))).toEqual(off);
     // And on resume the next event lands on the grid, not immediately.
-    expect(stepGlitch(bars(1), null, true, clock(9, 9))).toEqual({ fire: false, due: 12 });
+    expect(stepGlitch(bars(1), null, true, clock(9, 9))).toEqual({
+      fire: false,
+      cursor: inBars(12),
+    });
   });
 
   it('keeps FREE RUN going through a STOP, like a free-running loop', () => {
-    expect(stepGlitch(free(2), 8, false, clock(0, 8))).toEqual({ fire: true, due: 10 });
-    expect(stepGlitch(free(2), 8, false, clock(0, 7))).toEqual({ fire: false, due: 8 });
+    expect(stepGlitch(free(2), inSeconds(8), false, clock(0, 8))).toEqual({
+      fire: true,
+      cursor: inSeconds(10),
+    });
+    expect(stepGlitch(free(2), inSeconds(8), false, clock(0, 7))).toEqual({
+      fire: false,
+      cursor: inSeconds(8),
+    });
+  });
+
+  it('re-seeds rather than fire when the mode latch flips under a running cursor', () => {
+    // 100 s into a set at 120 BPM is beat 200. FREE RUN's cursor says 104
+    // SECONDS; read as beats, 104 is long overdue, and the rack mutated on the
+    // click instead of on a bar line.
+    const before = stepGlitch(free(4), null, true, clock(200, 100));
+    expect(before).toEqual({ fire: false, cursor: inSeconds(104) });
+    const flipped = stepGlitch(bars(2), before.cursor, true, clock(200.03, 100.016));
+    expect(flipped).toEqual({ fire: false, cursor: inBars(208) });
+    // And the other way: at 60 BPM beat and second counts run level, so a BAR
+    // LOCK cursor of 208 beats read as seconds on a clock at 208.01 is due by
+    // the same mistake. It re-seeds a whole free period out instead.
+    const slow = stepGlitch(bars(1), inBars(208), true, clock(207.9, 207.9));
+    expect(slow).toEqual({ fire: false, cursor: inBars(208) });
+    const back = stepGlitch(free(4), slow.cursor, true, clock(208.01, 208.01));
+    expect(back).toEqual({ fire: false, cursor: inSeconds(212.01) });
   });
 
   it('drives a whole bar-locked run without drifting off the grid', () => {
     // The wiring's real shape: one cursor, carried frame to frame, with the
     // transport stopping in the middle of it.
     const cfg = bars(1);
-    let due: number | null = null;
+    let cursor: { due: number; mode: 'bars' | 'free' } | null = null;
     const fired: number[] = [];
     for (let frame = 0; frame <= 480; frame++) {
       const beat = frame / 30; // 120bpm at 60fps
       const playing = beat < 5 || beat >= 9; // stopped for four beats
-      const step = stepGlitch(cfg, due, playing, clock(beat, beat));
-      due = step.due;
+      const step = stepGlitch(cfg, cursor, playing, clock(beat, beat));
+      cursor = step.cursor;
       if (step.fire) fired.push(beat);
     }
     // Every event landed on or just after a bar line, and the stop swallowed

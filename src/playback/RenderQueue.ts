@@ -311,6 +311,11 @@ export class RenderQueue {
       // install a substitution for the abandoned text.
       ++entry.lastId;
       entry.last = hit; // hold it against eviction, same as a fresh render
+      // The real voice for these settings is on hand, so a substitution made
+      // for some other setting is retired, as it is when a render lands.
+      // `bufferFor` ranks it above `last`: left in place it would come back the
+      // moment the LRU evicted this entry, in a voice the pad no longer asks for.
+      entry.fallback = undefined;
       this.opts.onState(pad.id, { rendering: false, stale: false });
       return;
     }

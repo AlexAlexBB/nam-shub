@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, type Plugin } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
@@ -132,8 +132,10 @@ function ortRuntime(): Plugin {
         const match = sources.find((s) => path === `/${ORT_URL_PREFIX}${s.name}`);
         if (!match) return next();
         const type = match.name.endsWith('.wasm') ? 'application/wasm' : 'text/javascript';
+        const body = readFileSync(match.path);
         res.setHeader('Content-Type', type);
-        res.end(readFileSync(match.path));
+        res.setHeader('Content-Length', body.length);
+        res.end(body);
       });
     },
   };
@@ -165,6 +167,50 @@ function notices(): Plugin {
         res.setHeader('Content-Type', 'text/plain; charset=utf-8');
         res.end(readFileSync(source));
       });
+    },
+  };
+}
+
+/**
+ * Fail the build if the finished dist/sw.js precaches the neural stack (the
+ * kokoro chunk, anything under /ort/, anything onnx, any wasm) or lists a URL
+ * twice. globIgnores below are what keep the first out; a redundant
+ * includeAssets or includeManifestIcons is what causes the second. The small
+ * KokoroEngine-*.js adapter is app-shell code and is allowed.
+ */
+function precacheGuard(): Plugin {
+  let swPath = '';
+  return {
+    name: 'nam-shub:precache-guard',
+    apply: 'build',
+    configResolved(config) {
+      swPath = resolve(config.root, config.build.outDir, 'sw.js');
+    },
+    closeBundle: {
+      // 'post' runs this after VitePWA's own closeBundle, which writes sw.js.
+      order: 'post',
+      sequential: true,
+      handler(error) {
+        if (error) return;
+        const sw = existsSync(swPath) ? readFileSync(swPath, 'utf8') : '';
+        // Workbox writes the manifest as {url:"…",revision:…} literals; none
+        // found means that format changed and this check has gone blind.
+        const urls = Array.from(sw.matchAll(/\{url:"([^"]+)",revision:/g), (m) => m[1]);
+        if (urls.length === 0) this.error(`no precache entries found in ${swPath}`);
+
+        const banned = urls.filter(
+          (url) =>
+            `/${url}`.includes(`/${KOKORO_CHUNK_NAME}-`) ||
+            `/${url}`.includes(`/${ORT_URL_PREFIX}`) ||
+            /onnx|ort-wasm|\.wasm$/i.test(url),
+        );
+        const repeated = urls.filter((url, i) => urls.indexOf(url) !== i);
+        if (banned.length > 0 || repeated.length > 0) {
+          this.error(
+            `bad precache. Neural files: [${banned.join(', ')}]. Listed twice: [${repeated.join(', ')}]`,
+          );
+        }
+      },
     },
   };
 }
@@ -210,7 +256,11 @@ export default defineConfig({
     notices(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['icons/*.png', 'worklets/*.js'],
+      // No includeAssets, and no includeManifestIcons (on by default): the
+      // icons and the bitcrusher worklet in public/ already match globPatterns
+      // below, and either option adds each matching file to the precache a
+      // second time. precacheGuard() fails the build on such a repeat.
+      includeManifestIcons: false,
       workbox: {
         // Precache the app shell + SAM + mespeak + worklet (offline guarantee
         // covers SAM + mespeak). The neural Kokoro stack and any wasm are
@@ -261,5 +311,6 @@ export default defineConfig({
         ],
       },
     }),
+    precacheGuard(),
   ],
 });

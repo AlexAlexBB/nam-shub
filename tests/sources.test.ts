@@ -398,6 +398,95 @@ describe('LoopManager', () => {
     expect(lm.toggle('p0')).toBe('queued');
     expect(collect(lm, 8.95, 9.07).map((e) => e.time)).toEqual([9.0]);
   });
+  it('keeps the slot a tempo rise pulls just behind the horizon', () => {
+    syncPad(0, 128);
+    const lm = new LoopManager(store, tr);
+    const sch = scheduleWith(lm);
+    clock.currentTime = 0.01;
+    expect(lm.toggle('p0')).toBe('started');
+    for (let i = 1; i <= 2552; i++) sch.at(i * 0.025); // to 63.8, horizon 63.92
+    expect(sch.seen).toEqual([]); // beat 128 is due at 64.0
+    tr.setBpm(240); // now due at 63.9, behind the horizon
+    for (let i = 2553; i <= 2600; i++) sch.at(i * 0.025);
+    expect(sch.seen.map((e) => e.beat)).toEqual([128]);
+    expect(sch.seen[0].time).toBeCloseTo(63.92, 9);
+  });
+  it('keeps the slot a RE-SYNC rounds onto now, and still fires it once', () => {
+    syncPad(0, 4);
+    const lm = new LoopManager(store, tr);
+    const sch = scheduleWith(lm);
+    clock.currentTime = 0.01;
+    lm.toggle('p0');
+    for (let i = 1; i <= 152; i++) sch.at(i * 0.025); // to 3.8 = beat 7.6
+    tr.nudgePhaseTo(); // beat 8 is now
+    for (let i = 153; i <= 235; i++) sch.at(i * 0.025);
+    expect(sch.seen.map((e) => e.beat)).toEqual([4, 8, 12]);
+  });
+  it('never adds a hit when the first repeat is already behind the horizon', () => {
+    // The caller fires the launch; the scheduler has by then committed 0.12 s
+    // ahead. A repeat inside that lead was never coming, so it is skipped, not
+    // dragged onto the heels of the launch.
+    const starts = [
+      { bpm: 120, value: 4, offset: 0, quantize: 'off' as const, at: 1.94 },
+      { bpm: 240, value: 0.5, offset: 0, quantize: 'beat' as const, at: 1.025 },
+      { bpm: 240, value: 4, offset: 0.5, quantize: 'beat' as const, at: 1.025 },
+    ];
+    for (const s of starts) {
+      clock.currentTime = 0;
+      tr = new Transport(clock);
+      tr.setBpm(s.bpm, 0);
+      syncPad(0, s.value, s.offset);
+      store.set((st) => {
+        st.board.pads[0].loop.quantize = s.quantize;
+      });
+      const lm = new LoopManager(store, tr);
+      const sch = scheduleWith(lm);
+      sch.at(s.at - 0.005);
+      clock.currentTime = s.at;
+      expect(lm.toggle('p0')).toBe('started');
+      for (let i = 1; i <= 100; i++) sch.at(s.at + i * 0.025);
+      expect(sch.seen.length).toBeGreaterThan(0);
+      for (const e of sch.seen) expect(e.time).toBeCloseTo(tr.timeAt(e.beat), 9);
+    }
+  });
+  it('does not flam a short loop when RE-SYNC pulls a slot onto its last hit', () => {
+    tr.setBpm(300, 0);
+    syncPad(0, 0.5);
+    for (let ms = 1000; ms < 1400; ms += 5) {
+      clock.currentTime = 0;
+      tr = new Transport(clock);
+      tr.setBpm(300, 0);
+      const lm = new LoopManager(store, tr);
+      const sch = scheduleWith(lm);
+      clock.currentTime = 0.01;
+      lm.toggle('p0');
+      for (let t = 0.025; t < ms / 1000; t += 0.025) sch.at(t);
+      sch.at(ms / 1000);
+      tr.nudgePhaseTo();
+      for (let i = 1; i <= 20; i++) sch.at(ms / 1000 + i * 0.025);
+      const times = sch.seen.map((e) => e.time);
+      for (let i = 1; i < times.length; i++)
+        expect(times[i] - times[i - 1]).toBeGreaterThanOrEqual(FLAM_S);
+    }
+  });
+  it('skips a slot lost to a stall shorter than the drag bound', () => {
+    syncPad(0, 4);
+    const lm = new LoopManager(store, tr);
+    const sch = scheduleWith(lm);
+    clock.currentTime = 0.01;
+    lm.toggle('p0');
+    for (let i = 1; i <= 75; i++) sch.at(i * 0.025); // to 1.875, horizon 1.995
+    sch.at(2.115); // 240 ms without a tick; beat 4 was due at 2.0
+    expect(sch.seen).toEqual([]);
+  });
+  it('skips a running slot a stall left behind', () => {
+    syncPad(0, 4);
+    const lm = new LoopManager(store, tr);
+    clock.currentTime = 0.01;
+    lm.toggle('p0');
+    expect(collect(lm, 2.2, 2.32)).toEqual([]); // beat 4 was due at 2.0
+    expect(collect(lm, 3.95, 4.07).map((e) => e.beat)).toEqual([8]);
+  });
   it('delivers a queued boundary exactly once at every lateness', () => {
     // The bound is now the clearance to the pad's own first repeat, so it holds
     // for any offset rather than only for the ones a period apart. A window is
@@ -634,6 +723,28 @@ describe('StepSource', () => {
     expect(after.length).toBeGreaterThan(0);
     expect(after[0]).toBeLessThanOrEqual(62.1);
     const beats = run.seen.map((e) => e.beat);
+    expect(new Set(beats).size).toBe(beats.length);
+  });
+  it('loses no steps when the step length shrinks mid-play', () => {
+    store.set((s) => {
+      s.session.playing = true;
+      s.board.pattern = { stepCount: 16, stepBeats: 4, rows: { p2: Array(16).fill(true) } };
+    });
+    const run = scheduleWith(new StepSource(store));
+    for (let i = 0; i <= 82; i++) run.at(i * 0.025); // to beat 4.1: the bar step on 4 has fired
+    store.set((s) => {
+      s.board.pattern.stepBeats = 0.25;
+    }); // bars to sixteenths, mid-play
+    for (let i = 83; i <= 160; i++) run.at(i * 0.025); // on to beat 8
+    // A guard of half the OLD step put the cursor at beat 6, two beats past the
+    // step it guarded, and the sixteenths from 4.25 to 5.75 never played. The
+    // first sixteenth after the change is the first one the window reaches:
+    // the horizon already stood at beat 4.34 when the select moved, so 4.5.
+    const beats = run.seen.map((e) => e.beat + 0); // fold -0, as the Scheduler does
+    expect(beats.slice(0, 2)).toEqual([0, 4]);
+    const after = beats.slice(2);
+    expect(after[0]).toBe(4.5);
+    for (let n = 1; n < after.length; n++) expect(after[n] - after[n - 1]).toBeCloseTo(0.25, 9);
     expect(new Set(beats).size).toBe(beats.length);
   });
   it('refuses a pathological step length instead of spinning', () => {

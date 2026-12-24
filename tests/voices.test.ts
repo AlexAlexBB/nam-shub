@@ -197,7 +197,9 @@ describe('VoiceManager choke modes', () => {
     expect(vm.voiceCountOf('p0')).toBe(2);
 
     // By 1.05 the 10-second voice is long gone despite its buffer length — the
-    // short voice is the only thing refusing this trigger.
+    // short voice is the only thing refusing this trigger. (The clock is there
+    // too: the books drop a voice once it has ended, not before.)
+    (ctx as { currentTime: number }).currentTime = 1.05;
     expect(vm.trigger('p0', buf(1), 1.05, 'skip')).toBe(false);
     expect(vm.voiceCountOf('p0')).toBe(1);
 
@@ -213,18 +215,25 @@ describe('VoiceManager choke modes', () => {
     expect(vm.voiceCountOf('p0')).toBe(2);
 
     // Still booked a hair before its stop time...
-    vm.trigger('p0', buf(10), 1 + CHOKE_STOP - 0.001, 'overlap');
+    const clock = ctx as { currentTime: number };
+    clock.currentTime = 1 + CHOKE_STOP - 0.001;
+    vm.trigger('p0', buf(10), clock.currentTime, 'overlap');
     expect(vm.voiceCountOf('p0')).toBe(3);
 
     // ...and retired at it, even though its own buffer runs for 10 seconds.
-    vm.trigger('p0', buf(10), 1 + CHOKE_STOP, 'overlap');
+    clock.currentTime = 1 + CHOKE_STOP;
+    vm.trigger('p0', buf(10), clock.currentTime, 'overlap');
     expect(vm.voiceCountOf('p0')).toBe(3);
   });
 
   it('overlap caps at 4 voices per pad', () => {
     const { ctx } = fakeCtx();
     const vm = new VoiceManager(ctx, mkDest());
-    for (let i = 0; i < 6; i++) vm.trigger('p0', buf(10), i * 0.1, 'overlap');
+    const clock = ctx as { currentTime: number };
+    for (let i = 0; i < 6; i++) {
+      clock.currentTime = i * 0.1; // the books drop a choked voice once it has stopped
+      vm.trigger('p0', buf(10), clock.currentTime, 'overlap');
+    }
     expect(vm.voiceCountOf('p0')).toBeLessThanOrEqual(MAX_VOICES_PER_PAD + 1); // 4 live + 1 choking-out
   });
 
@@ -353,6 +362,39 @@ describe('VoiceManager panic beats a scheduled choke', () => {
 
     expect(lastCall(sources[1].stop)[0]).toBeCloseTo(CHOKE_STOP, 9);
     expect(vm.activeCount()).toBe(0);
+  });
+
+  it('keeps a voice on the books until it ends, so a stop still reaches it', () => {
+    // A loop's next hit is booked a lookahead ahead of the clock. The voice it
+    // follows ends inside that lookahead: silent by the new hit, still sounding
+    // now. Pruning against the hit's time dropped it from the books there and
+    // then, so a STOP ALL in the gap left its tail playing.
+    const { ctx, sources } = fakeCtx();
+    const vm = new VoiceManager(ctx, mkDest());
+    const clock = ctx as { currentTime: number };
+    vm.trigger('p0', buf(0.5), 0, 'cut'); // sounds until t=0.5
+    clock.currentTime = 0.45;
+    vm.trigger('p0', buf(0.5), 0.55, 'cut'); // booked 0.1 s ahead
+    expect(vm.voiceCountOf('p0')).toBe(2);
+    // It ends before the new hit, so the hit has nothing of it to cut.
+    expect(sources[0].stop).not.toHaveBeenCalled();
+
+    vm.panic(); // still at t=0.45, with 50 ms of the first voice to go
+    expect(lastCall(sources[0].stop)[0]).toBeCloseTo(0.45 + CHOKE_STOP, 9);
+    expect(lastCall(sources[1].stop)[0]).toBeCloseTo(0.45 + CHOKE_STOP, 9);
+    expect(vm.activeCount()).toBe(0);
+  });
+
+  it('lets a booked hit past a voice that ends before it, under skip', () => {
+    const { ctx } = fakeCtx();
+    const vm = new VoiceManager(ctx, mkDest());
+    (ctx as { currentTime: number }).currentTime = 0.45;
+    vm.trigger('p0', buf(0.1), 0.45, 'skip'); // ends at 0.55
+    // Not audible at 0.56, so skip lets the hit through, though the first
+    // voice is still sounding now and stays booked until it ends.
+    expect(vm.trigger('p0', buf(0.1), 0.56, 'skip')).toBe(true);
+    expect(vm.voiceCountOf('p0')).toBe(2);
+    expect(vm.trigger('p0', buf(0.1), 0.6, 'skip')).toBe(false); // the second one is
   });
 
   it('a forced re-choke never pushes the stop time later', () => {

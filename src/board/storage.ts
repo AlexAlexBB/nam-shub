@@ -90,7 +90,12 @@ export function loadAutosave(): Board | null {
   return deserializeBoard(raw);
 }
 
-/** Forget the autosaved board (used by "new board"). */
+/**
+ * Forget the autosaved board, so the next load is treated as a first visit.
+ * NEW BOARD does not call this: it replaces the board and lets the autosave
+ * overwrite the slot, because an empty slot reloads as a filled first-visit
+ * board, not a blank one. See `newBoard` in app/actions.ts.
+ */
 export function clearAutosave(): boolean {
   return removeKey(AUTOSAVE_KEY);
 }
@@ -107,7 +112,7 @@ export function clearAutosave(): boolean {
  * alone emits on every step while playing), so an unchanged board is not
  * rewritten. "Unchanged" is decided against the slot itself, not a remembered
  * copy of the last write: a remembered baseline goes stale the moment anything
- * else touches `rb.board` (`clearAutosave` on "new board", a `saveAutosave`
+ * else touches `rb.board` (a `clearAutosave`, a `saveAutosave`
  * from elsewhere, another tab, the user clearing site data), and a stale
  * baseline skips a write the slot needs. Re-reading costs one `getItem` per
  * flush, far less than the `serializeBoard` above it, and cannot drift. A
@@ -138,24 +143,40 @@ export function startAutosave(
   };
 }
 
-/** The name → serialized-board map; {} for absent, corrupt or hostile blobs. */
-function readMap(): Record<string, string> {
+/**
+ * The shelf in memory: a prototype-less object, so a board's name is only ever
+ * an own key. A plain `{}` routes `map['__proto__'] = ...` through the
+ * prototype setter (the save reports success and stores nothing) and answers
+ * `'constructor' in map` from Object.prototype. Still an object rather than a
+ * Map, so `JSON.stringify` writes exactly the flat `rb.boards` shape older
+ * builds wrote and read.
+ */
+type BoardMap = Record<string, string>;
+
+function emptyMap(): BoardMap {
+  return Object.create(null) as BoardMap;
+}
+
+/** The name → serialized-board map; empty for absent, corrupt or hostile blobs. */
+function readMap(): BoardMap {
   const raw = readKey(BOARDS_KEY);
-  if (!raw) return {};
+  if (!raw) return emptyMap();
   try {
     const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return {};
-    const out: Record<string, string> = {};
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return emptyMap();
+    const out = emptyMap();
+    // `JSON.parse` defines `"__proto__"` as an own key, so it arrives here like
+    // any other name, and the prototype-less `out` keeps it that way.
     for (const [name, value] of Object.entries(parsed as Record<string, unknown>)) {
       if (typeof value === 'string') out[name] = value;
     }
     return out;
   } catch {
-    return {};
+    return emptyMap();
   }
 }
 
-function writeMap(map: Record<string, string>): boolean {
+function writeMap(map: BoardMap): boolean {
   return writeKey(BOARDS_KEY, JSON.stringify(map));
 }
 
@@ -172,8 +193,8 @@ export function saveLocal(name: string, board: Board): boolean {
 export function loadLocal(name: string): Board | null {
   const key = typeof name === 'string' ? name.trim() : '';
   if (!key) return null;
-  const raw = readMap()[key];
-  return typeof raw === 'string' ? deserializeBoard(raw) : null;
+  const map = readMap();
+  return Object.hasOwn(map, key) ? deserializeBoard(map[key]) : null;
 }
 
 /** Saved names, alphabetical, which is the order the picker shows them in. */
@@ -186,7 +207,7 @@ export function deleteLocal(name: string): boolean {
   const key = typeof name === 'string' ? name.trim() : '';
   if (!key) return false;
   const map = readMap();
-  if (!(key in map)) return false;
+  if (!Object.hasOwn(map, key)) return false;
   delete map[key];
   return writeMap(map);
 }

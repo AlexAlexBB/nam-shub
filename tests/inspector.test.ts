@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { MAX_LABEL, MAX_TEXT } from '../src/board/codec';
 import { Inspector } from '../src/ui/Inspector';
 import {
   Store,
@@ -65,6 +66,15 @@ describe('Inspector', () => {
     });
     expect(el.textContent).toContain('B-06'); // p21 → bank 1, slot 6
     expect(el.querySelector('.insp__text')).toBeTruthy();
+  });
+
+  it('caps the text fields where the codec would cut them on reload', () => {
+    store.set((s) => {
+      s.session.selectedPadId = 'p0';
+    });
+    mount();
+    expect(el.querySelector<HTMLTextAreaElement>('.insp__text')!.maxLength).toBe(MAX_TEXT);
+    expect(el.querySelector<HTMLInputElement>('.insp__label')!.maxLength).toBe(MAX_LABEL);
   });
 
   it('commits text on change, not on input', () => {
@@ -576,6 +586,27 @@ describe('Inspector', () => {
     expect(actions.clearPad).toHaveBeenCalledWith('p0');
     expect(clear.textContent).toBe('CLEAR');
     expect(clear.classList.contains('insp__clear--armed')).toBe(false);
+  });
+
+  it('CLEAR takes neither a held key nor a double-click as its second press', () => {
+    store.set((s) => {
+      s.session.selectedPadId = 'p0';
+    });
+    mount();
+    const clear = el.querySelector('.insp__clear') as HTMLButtonElement;
+    const click = (detail: number, at: number): void => {
+      const e = new MouseEvent('click', { bubbles: true, cancelable: true, detail });
+      Object.defineProperty(e, 'timeStamp', { value: at });
+      clear.dispatchEvent(e);
+    };
+    click(1, 1000);
+    click(2, 1120);
+    expect(clear.textContent).toBe('SURE?');
+    expect(actions.clearPad).not.toHaveBeenCalled();
+    const held = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, cancelable: true });
+    expect(clear.dispatchEvent(held)).toBe(false);
+    clear.dispatchEvent(new Event('blur'));
+    expect(clear.textContent).toBe('CLEAR');
   });
 
   it('an armed CLEAR stands down after three seconds', () => {

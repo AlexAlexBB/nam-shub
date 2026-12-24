@@ -62,8 +62,8 @@ const SECONDS_MIN = 0.25;
 const SECONDS_MAX = 60;
 const PARAM_MAX = 255;
 const MAX_NAME = 64;
-const MAX_LABEL = 64;
-const MAX_TEXT = 2000;
+export const MAX_LABEL = 64;
+export const MAX_TEXT = 2000;
 
 /** Fresh default board; the merge base for everything below. */
 export function defaultBoard(): Board {

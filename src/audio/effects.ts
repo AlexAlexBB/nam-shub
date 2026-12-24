@@ -71,7 +71,9 @@ function makeWetDry(ctx: AudioContext) {
   wetGain.gain.value = 0;
 
   const setWet = (w: number) => {
-    const clamped = Math.max(0, Math.min(1, w));
+    // clampParam, not a bare min/max: Math.min(1, NaN) is NaN, which would
+    // reach both gains.
+    const clamped = clampParam(w, 0, 1);
     rampGain(ctx, wetGain.gain, clamped);
     rampGain(ctx, dryGain.gain, 1 - clamped);
   };

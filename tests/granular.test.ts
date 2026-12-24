@@ -7,6 +7,7 @@ import {
   hopForDensity,
   resampleGrainInto,
   granularRenderChannel,
+  MAX_GRAIN_OVERLAP,
   type GranularOptions,
 } from '../src/audio/granular';
 
@@ -144,5 +145,158 @@ describe('granularRenderChannel', () => {
     for (const v of out) peak = Math.max(peak, Math.abs(v));
     // Normalised overlap-add should not blow past the source peak by much.
     expect(peak).toBeLessThan(2);
+  });
+});
+
+/**
+ * The renderer exactly as it stood before the work bound, kept frozen so the
+ * bound can be shown to change nothing below it. Grain loop, hop and rng draw
+ * order are copied verbatim; only the helpers it shares with the live code
+ * (`hannWindow`, `hopForDensity`, `grainCount`, `semitonesToRatio`) are
+ * imported, and none of those changed.
+ */
+function referenceRenderChannel(
+  src: Float32Array,
+  sampleRate: number,
+  opts: GranularOptions,
+): Float32Array {
+  const { rng } = opts;
+  const grainSamples = Math.max(2, Math.round((opts.grainSize / 1000) * sampleRate));
+  const window = hannWindow(grainSamples);
+  const hop = hopForDensity(opts.density, sampleRate);
+  const outputLen =
+    opts.durationSec != null ? Math.max(1, Math.round(opts.durationSec * sampleRate)) : src.length;
+  const out = new Float32Array(outputLen);
+  const acc = new Float32Array(outputLen);
+  const sprayRange = Math.max(0, opts.spray) * grainSamples * 4;
+  const reverseProb = Math.min(1, Math.max(0, opts.reverseProb));
+  const nGrains = grainCount(outputLen, hop);
+  const frozenBase = opts.freeze ? Math.floor(src.length * 0.4) : 0;
+  for (let g = 0; g < nGrains; g++) {
+    const outStart = g * hop;
+    let srcStart = opts.freeze
+      ? frozenBase + Math.floor(g * hop * 0.02)
+      : Math.floor((outStart / outputLen) * Math.max(1, src.length - grainSamples));
+    if (sprayRange > 0) srcStart += Math.round((rng.next() * 2 - 1) * sprayRange);
+    if (srcStart < 0) srcStart = 0;
+    if (srcStart > src.length - 1) srcStart = Math.max(0, src.length - 1);
+    let ratio = 1;
+    if (opts.pitchJitter !== 0) ratio = semitonesToRatio((rng.next() * 2 - 1) * opts.pitchJitter);
+    const reverse = reverseProb > 0 && rng.chance(reverseProb);
+    const grainLen = window.length;
+    const r = ratio > 0 ? ratio : 1;
+    for (let i = 0; i < grainLen; i++) {
+      const outIdx = outStart + i;
+      if (outIdx < 0 || outIdx >= out.length) continue;
+      const offset = reverse ? (grainLen - 1 - i) * r : i * r;
+      const readPos = srcStart + offset;
+      const i0 = Math.floor(readPos);
+      const frac = readPos - i0;
+      const s0 = i0 >= 0 && i0 < src.length ? src[i0] : 0;
+      const s1 = i0 + 1 >= 0 && i0 + 1 < src.length ? src[i0 + 1] : 0;
+      out[outIdx] += (s0 + (s1 - s0) * frac) * window[i];
+      acc[outIdx] += window[i];
+    }
+  }
+  for (let i = 0; i < out.length; i++) if (acc[i] > 1e-6) out[i] /= acc[i];
+  return out;
+}
+
+describe('granularRenderChannel work bound', () => {
+  /** Speech-like enough: a tone with a slow swell, so every grain differs. */
+  const speech = (sr: number, seconds: number): Float32Array => {
+    const s = new Float32Array(Math.round(sr * seconds));
+    for (let i = 0; i < s.length; i++) {
+      s[i] = Math.sin((i / sr) * 2 * Math.PI * 180) * (0.5 + 0.4 * Math.sin(i / sr));
+    }
+    return s;
+  };
+  const sameBits = (a: Float32Array, b: Float32Array): boolean =>
+    a.length === b.length &&
+    new Uint32Array(a.buffer, a.byteOffset, a.length).every(
+      (v, i) => v === new Uint32Array(b.buffer, b.byteOffset, b.length)[i],
+    );
+
+  it('renders every setting under the cap bit-for-bit as before', () => {
+    // The default, every preset's grain block, a setting just under the cap,
+    // and the knobs that draw from the rng, at the engines' native rates.
+    const shapes: [number, number][] = [
+      [80, 24], // defaultGranular
+      [60, 85], // densest preset
+      [45, 60],
+      [140, 18],
+      [40, 25],
+      [700, 22], // overlap 15.4, just under MAX_GRAIN_OVERLAP
+    ];
+    const knobs: Partial<GranularOptions>[] = [
+      {},
+      { spray: 1, pitchJitter: 12, reverseProb: 0.5 },
+      { spray: 0.3, pitchJitter: 48, reverseProb: 1, freeze: true },
+      { freeze: true, durationSec: 2.5 },
+    ];
+    let compared = 0;
+    for (const sr of [22050, 24000, 44100]) {
+      const src = speech(sr, 0.4);
+      for (const [grainSize, density] of shapes) {
+        expect((grainSize / 1000) * density).toBeLessThan(MAX_GRAIN_OVERLAP);
+        for (const [k, knob] of knobs.entries()) {
+          const seed = 1000 * k + grainSize + density;
+          const opts = (): GranularOptions =>
+            baseOpts({ grainSize, density, ...knob, rng: makeRng(seed) });
+          const label = `${sr} Hz ${grainSize} ms ${density}/s knobs#${k}`;
+          expect(
+            sameBits(
+              granularRenderChannel(src, sr, opts()),
+              referenceRenderChannel(src, sr, opts()),
+            ),
+            label,
+          ).toBe(true);
+          compared++;
+        }
+      }
+    }
+    expect(compared).toBe(72);
+  });
+
+  it('spaces grains past the cap as if the density were at it', () => {
+    // 2000 ms grains at 500 a second ask for a thousand-way overlap. Every
+    // density past the cap renders the same as the one exactly at it.
+    const sr = 22050;
+    const src = speech(sr, 0.5);
+    const atCap = (MAX_GRAIN_OVERLAP * 1000) / 2000; // 8 grains a second
+    const render = (density: number): Float32Array =>
+      granularRenderChannel(
+        src,
+        sr,
+        baseOpts({
+          grainSize: 2000,
+          density,
+          spray: 1,
+          pitchJitter: 48,
+          reverseProb: 1,
+          rng: makeRng(3),
+        }),
+      );
+    const capped = render(atCap);
+    expect(sameBits(render(500), capped)).toBe(true);
+    expect(sameBits(render(60), capped)).toBe(true);
+    expect(capped.every(Number.isFinite)).toBe(true);
+  });
+
+  it('renders the codec rails on ten seconds of speech without freezing the page', () => {
+    // Before the bound this took over twenty seconds of synchronous main-thread
+    // work per channel; a share link carrying these values re-ran it on every
+    // reload. The limit is loose on purpose: it is there to catch the freeze,
+    // not to benchmark a busy test machine.
+    const sr = 22050;
+    const src = speech(sr, 10);
+    const t0 = performance.now();
+    const out = granularRenderChannel(
+      src,
+      sr,
+      baseOpts({ grainSize: 2000, density: 500, spray: 1, pitchJitter: 48, reverseProb: 1 }),
+    );
+    expect(performance.now() - t0).toBeLessThan(8000);
+    expect(out.length).toBe(src.length);
   });
 });

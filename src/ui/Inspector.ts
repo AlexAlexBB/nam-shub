@@ -20,6 +20,7 @@
  * rather than one per keystroke).
  */
 
+import { MAX_LABEL, MAX_TEXT } from '../board/codec';
 import {
   BANK_SIZE,
   DEFAULT_RHYTHM_BEATS,
@@ -46,7 +47,15 @@ import {
 import { BEATS_PER_BAR } from '../transport/Transport';
 import type { VoiceParams } from '../tts/types';
 import { VOICE_PRESETS } from './voicePresets';
-import { makeButton, makeSelect, makeSlider, makeToggle, section, type Sync } from './factory';
+import {
+  makeButton,
+  makeSelect,
+  makeSlider,
+  makeToggle,
+  section,
+  wireConfirm,
+  type Sync,
+} from './factory';
 import { padLabel } from './padLabel';
 import '../styles/inspector.css';
 
@@ -408,8 +417,7 @@ export class Inspector {
     });
     const btn = clear.el as HTMLButtonElement;
     btn.classList.add('insp__clear');
-    // The label is the whole feedback, so it has to be spoken when it changes.
-    btn.setAttribute('aria-live', 'polite');
+    wireConfirm(btn, () => this.disarmClear());
     this.clearBtn = btn;
 
     row.appendChild(btn);
@@ -445,6 +453,7 @@ export class Inspector {
     const text = this.textField({
       label: 'TEXT',
       className: 'insp__text',
+      maxLength: MAX_TEXT,
       multiline: true,
       placeholder: 'WHAT THE UNIT SAYS',
       get: () => this.pad()?.text ?? '',
@@ -453,6 +462,7 @@ export class Inspector {
     const label = this.textField({
       label: 'LABEL',
       className: 'insp__label',
+      maxLength: MAX_LABEL,
       multiline: false,
       placeholder: 'PAD CAPTION (OPTIONAL)',
       get: () => this.pad()?.label ?? '',
@@ -860,6 +870,8 @@ export class Inspector {
     label: string;
     className: string;
     multiline: boolean;
+    /** The codec's cap, so nothing typed here is cut short on reload. */
+    maxLength?: number;
     placeholder?: string;
     get: () => string;
     set: (v: string) => void;
@@ -876,6 +888,7 @@ export class Inspector {
       : document.createElement('input');
     if (field instanceof HTMLInputElement) field.type = 'text';
     field.className = `ctl-text ${opts.className}`;
+    if (opts.maxLength !== undefined) field.maxLength = opts.maxLength;
     if (opts.placeholder) field.placeholder = opts.placeholder;
     field.setAttribute('aria-label', opts.label);
 

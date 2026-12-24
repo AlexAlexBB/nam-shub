@@ -4,7 +4,8 @@
  * Left to right: beat lamp + BPM field + tempo tools, PLAY / STOP ALL, the four
  * bank tabs and RANDOMIZE, the EDIT / SEQ / FX latches, the master fader, and an overflow menu
  * holding everything that doesn't earn permanent space (installing the app,
- * accessibility toggles, POPULATE, board save/load/share/import/export).
+ * accessibility toggles, POPULATE, board save/load/delete/share/import/export,
+ * NEW BOARD).
  *
  * Nothing here owns state. Tempo and transport go out through `actions`; the
  * three latches are pure session UI and write the store directly.
@@ -16,9 +17,9 @@
  * and cost a second subscription.
  */
 
-import type { Store } from '../state';
+import type { Board, Store } from '../state';
 import { POPULATE_MODES, type PopulateMode } from '../board/populate';
-import { makeButton, makeSlider, makeToggle, section, SyncGroup } from './factory';
+import { makeButton, makeSlider, makeToggle, section, SyncGroup, wireConfirm } from './factory';
 import { relabel } from '../util/dom';
 import type { Installer } from '../app/install';
 import '../styles/transport.css';
@@ -35,6 +36,10 @@ export interface TransportActions {
   saveBoard(name: string): void;
   loadBoard(name: string): void;
   listBoards(): string[];
+  /** Remove a saved board. Never touches the board that is loaded. */
+  deleteBoard(name: string): void;
+  /** Replace the current board with a blank one. */
+  newBoard(): void;
   /**
    * Hands back the shareable URL when it has one. Async in the real
    * implementation: the hash is deflated through `CompressionStream`.
@@ -85,8 +90,22 @@ const FX_PANEL_ID = 'fx-panel';
  */
 const POPULATE_CONFIRM_MS = 3000;
 
-/** What an armed POPULATE or RANDOMIZE button reads, on its face and in its name. */
+/** What an armed confirm (POPULATE, RANDOMIZE, SAVE, NEW BOARD, DELETE) reads, face and name. */
 const ARMED_LABEL = 'SURE?';
+
+const NEW_LABEL = 'NEW BOARD';
+const NEW_NAME = 'REPLACE THIS BOARD WITH A BLANK ONE';
+const DELETE_LABEL = 'DELETE';
+const DELETE_NAME = 'REMOVE THE SELECTED SAVED BOARD FROM THIS DEVICE';
+
+const SAVE_LABEL = 'SAVE';
+const SAVE_NAME = 'STORE THIS BOARD ON THIS DEVICE';
+
+/**
+ * The BOARD controls that take a confirming press. SAVE takes one only when it
+ * would replace a stored board other than the one on screen.
+ */
+type BoardConfirm = 'save' | 'new' | 'delete';
 
 const RANDOMIZE_LABEL = 'RANDOMIZE';
 const RANDOMIZE_NAME = 'REPLACE ALL FOUR BANKS, EACH IN A DIFFERENT STYLE';
@@ -149,6 +168,24 @@ export class TransportBar {
   private populateBtns = new Map<PopulateMode, HTMLButtonElement>();
   private populateArmed: PopulateMode | null = null;
   private populateTimer = 0;
+
+  /**
+   * SAVE, NEW BOARD and DELETE: one armed slot between them, so arming one
+   * stands the others down. `deleteTarget` is the name DELETE was armed for; the
+   * confirming press deletes that board and no other.
+   */
+  private saveBtn!: HTMLButtonElement;
+  private newBtn!: HTMLButtonElement;
+  private deleteBtn!: HTMLButtonElement;
+  private boardArmed: BoardConfirm | null = null;
+  /** The stored name an armed SAVE will replace. */
+  private saveTarget = '';
+  /** The board on screen when SAVE was armed: the yes covers that one only. */
+  private saveArmedFor: Board | null = null;
+  /** The board last saved or loaded here, and the name it is stored under. */
+  private stored: { board: Board; name: string } | null = null;
+  private boardTimer = 0;
+  private deleteTarget = '';
 
   private randomizeBtn!: HTMLButtonElement;
   private randomizeArmed = false;
@@ -243,6 +280,7 @@ export class TransportBar {
     window.clearTimeout(this.flashTimer);
     window.clearTimeout(this.blurTimer);
     window.clearTimeout(this.populateTimer);
+    window.clearTimeout(this.boardTimer);
     window.clearTimeout(this.randomizeTimer);
     this.unsubInstall?.();
   }
@@ -434,6 +472,7 @@ export class TransportBar {
     }).el as HTMLButtonElement;
     this.randomizeBtn.classList.add('tb__randomize');
     this.describeRandomize(false);
+    wireConfirm(this.randomizeBtn, () => this.disarmRandomize());
     g.appendChild(this.randomizeBtn);
     return g;
   }
@@ -451,6 +490,10 @@ export class TransportBar {
     if (this.randomizeArmed) {
       this.disarmRandomize();
       this.actions.randomizeBoard();
+      // Four new banks are a different board, so SAVE asks before it takes the
+      // old one's place on the shelf, and an earlier yes does not count.
+      this.stored = null;
+      this.disarmBoard();
       return;
     }
     this.randomizeArmed = true;
@@ -589,12 +632,13 @@ export class TransportBar {
   private openMenu(open: boolean): void {
     this.menu.hidden = !open;
     this.moreBtn.setAttribute('aria-expanded', String(open));
-    // Opening or closing, an armed POPULATE stands down. The menu going away is
-    // exactly the "I did not mean that" the confirm exists to catch, and every
-    // dismissal funnels through here: the ••• button, a click outside, tabbing
-    // out, and Escape, which the menu takes before the global STOP ALL binding
-    // sees it.
+    // Opening or closing, an armed POPULATE, NEW BOARD or DELETE stands down.
+    // The menu going away is exactly the "I did not mean that" the confirm
+    // exists to catch, and every dismissal funnels through here: the •••
+    // button, a click outside, tabbing out, and Escape, which the menu takes
+    // before the global STOP ALL binding sees it.
     this.disarmPopulate();
+    this.disarmBoard();
     // Saved-board names change behind our back (other tabs, this session's saves).
     if (open) this.populateBoards();
   }
@@ -623,6 +667,9 @@ export class TransportBar {
       btn.classList.add('tb__populate');
       btn.dataset.mode = spec.id;
       this.describePopulate(btn, spec.id, false);
+      wireConfirm(btn, () => {
+        if (this.populateArmed === spec.id) this.disarmPopulate();
+      });
       this.populateBtns.set(spec.id, btn);
       row.appendChild(btn);
     }
@@ -657,8 +704,10 @@ export class TransportBar {
       return;
     }
     // Anything else (nothing armed, or a different genre armed) arms this one
-    // and fills nothing.
+    // and fills nothing. One confirm at a time across the menu, so an armed
+    // NEW BOARD or DELETE stands down as well.
     this.disarmPopulate();
+    this.disarmBoard();
     const btn = this.populateBtns.get(mode);
     if (!btn) return;
     this.populateArmed = mode;
@@ -772,12 +821,15 @@ export class TransportBar {
     this.saveName.className = 'ctl-text tb__save-name';
     this.saveName.placeholder = 'BOARD NAME';
     this.saveName.setAttribute('aria-label', 'Name to save this board under');
-    const save = makeButton({
-      label: 'SAVE',
-      onClick: () =>
-        this.actions.saveBoard(this.saveName.value.trim() || this.store.state.board.name),
-    }).el;
-    save.classList.add('tb__save');
+    // The confirm is for one name, so it must not follow an edit to another.
+    this.saveName.addEventListener('input', () => {
+      if (this.boardArmed === 'save') this.disarmBoard();
+    });
+    this.saveBtn = makeButton({
+      label: SAVE_LABEL,
+      onClick: () => this.pressSave(),
+    }).el as HTMLButtonElement;
+    this.saveBtn.classList.add('tb__save', 'tb__confirm');
 
     this.loadSelect = document.createElement('select');
     this.loadSelect.className = 'ctl-select__el tb__load-name';
@@ -786,10 +838,45 @@ export class TransportBar {
       label: 'LOAD',
       onClick: () => {
         const name = this.loadSelect.value;
-        if (name) this.actions.loadBoard(name);
+        if (!name) return;
+        const before = this.store.state.board;
+        this.actions.loadBoard(name);
+        // A refused load leaves the old board up, and it keeps its own entry.
+        if (this.store.state.board === before) return;
+        this.disarmBoard();
+        this.stored = { board: this.store.state.board, name };
+        // The next SAVE goes back where this came from, and says so.
+        this.saveName.value = name;
       },
     }).el as HTMLButtonElement;
     this.loadBtn.classList.add('tb__load');
+    // An armed DELETE is armed for one name. Moving the picker is a change of
+    // aim, and the confirm must not follow it to a board nobody confirmed.
+    this.loadSelect.addEventListener('change', () => this.disarmBoard());
+
+    this.deleteBtn = makeButton({
+      label: DELETE_LABEL,
+      onClick: () => this.pressBoard('delete'),
+    }).el as HTMLButtonElement;
+    this.deleteBtn.classList.add('tb__delete', 'tb__confirm');
+
+    this.newBtn = makeButton({
+      label: NEW_LABEL,
+      onClick: () => this.pressBoard('new'),
+    }).el as HTMLButtonElement;
+    this.newBtn.classList.add('tb__new', 'tb__confirm', 'ctl-btn--wide');
+    this.describeBoard('save', false);
+    this.describeBoard('new', false);
+    this.describeBoard('delete', false);
+    wireConfirm(this.saveBtn, () => {
+      if (this.boardArmed === 'save') this.disarmBoard();
+    });
+    wireConfirm(this.newBtn, () => {
+      if (this.boardArmed === 'new') this.disarmBoard();
+    });
+    wireConfirm(this.deleteBtn, () => {
+      if (this.boardArmed === 'delete') this.disarmBoard();
+    });
 
     const share = makeButton({ label: 'SHARE LINK', onClick: () => this.share() }).el;
     share.classList.add('tb__share', 'ctl-btn--wide');
@@ -823,12 +910,138 @@ export class TransportBar {
 
     this.populateBoards();
     return section('BOARD', [
-      row([this.saveName, save]),
-      row([this.loadSelect, this.loadBtn]),
+      row([this.saveName, this.saveBtn]),
+      row([this.loadSelect, this.loadBtn, this.deleteBtn]),
       share,
       this.shareOut,
       row([exportBtn, importLabel]),
+      // Last, away from SAVE and LOAD: the one control here that discards the
+      // board on screen.
+      this.newBtn,
     ]);
+  }
+
+  /**
+   * Accessible names for SAVE, NEW BOARD and DELETE, leading with the visible
+   * text for the reason given at `describePopulate`. Armed, SAVE and DELETE
+   * name the stored board they will cost.
+   */
+  private describeBoard(which: BoardConfirm, armed: boolean): void {
+    const btn = this.boardBtn(which);
+    let name: string;
+    if (which === 'save') {
+      name = armed
+        ? `${ARMED_LABEL} — CONFIRM: REPLACE THE SAVED BOARD "${this.saveTarget}"`
+        : `${SAVE_LABEL} — ${SAVE_NAME}`;
+    } else if (which === 'new') {
+      name = armed ? `${ARMED_LABEL} — CONFIRM: ${NEW_NAME}` : `${NEW_LABEL} — ${NEW_NAME}`;
+    } else {
+      name = armed
+        ? `${ARMED_LABEL} — CONFIRM: DELETE THE SAVED BOARD "${this.deleteTarget}"`
+        : `${DELETE_LABEL} — ${DELETE_NAME}`;
+    }
+    btn.title = name;
+    btn.setAttribute('aria-label', name);
+  }
+
+  private boardBtn(which: BoardConfirm): HTMLButtonElement {
+    return { save: this.saveBtn, new: this.newBtn, delete: this.deleteBtn }[which];
+  }
+
+  /**
+   * SAVE writes straight away to a free name, or over the entry this very board
+   * was last saved to or loaded from. Any other name that is already taken
+   * holds a different board, which the write would destroy, so that asks first.
+   * Unnamed boards are all UNTITLED, which makes it easy to do by accident.
+   */
+  private pressSave(): void {
+    const board = this.store.state.board;
+    // Blur is not enough to stand SAVE down when the board is swapped: Safari
+    // and Firefox on macOS never focused it, and an import lands on its own time.
+    if (this.boardArmed === 'save' && this.saveArmedFor !== board) this.disarmBoard();
+    const confirmed = this.boardArmed === 'save';
+    // The name inside a board is not the one it is stored under, so a blank
+    // field means the entry this board came from, if it has one.
+    const from = this.stored?.board === board ? this.stored.name : null;
+    const name = confirmed
+      ? this.saveTarget
+      : this.saveName.value.trim() || (from ?? board.name.trim());
+    const own = from === name;
+    if (!confirmed && !own && this.actions.listBoards().includes(name)) {
+      this.saveTarget = name;
+      this.saveArmedFor = board;
+      // SURE? has to say about what, and the field is where the eye already is.
+      this.saveName.value = name;
+      this.arm('save');
+      return;
+    }
+    this.disarmBoard();
+    this.actions.saveBoard(name);
+    // Only once it is really there: storage can refuse the write.
+    if (this.actions.listBoards().includes(name)) this.stored = { board, name };
+    // So the board just saved can be loaded or deleted without closing the
+    // menu first. The picker keeps its place; see `populateBoards`.
+    this.populateBoards();
+  }
+
+  /**
+   * The same two-press gesture as POPULATE, for the same reason: neither a
+   * blanked board nor a deleted one can be brought back. Pressing the other
+   * control re-arms that one and does nothing else.
+   */
+  private pressBoard(which: 'new' | 'delete'): void {
+    if (this.boardArmed === which) {
+      const target = this.deleteTarget;
+      this.disarmBoard();
+      if (which === 'new') {
+        this.actions.newBoard();
+        // The field still names the board just left behind, and the next SAVE
+        // would write the new one over it.
+        this.saveName.value = '';
+      } else this.deleteSaved(target);
+      return;
+    }
+    this.disarmBoard();
+    if (which === 'delete') {
+      const name = this.loadSelect.value;
+      if (!name) return;
+      this.deleteTarget = name;
+    }
+    this.arm(which);
+  }
+
+  /** One confirm at a time across the menu. The caller has set its target. */
+  private arm(which: BoardConfirm): void {
+    if (this.boardArmed !== which) this.disarmBoard();
+    this.disarmPopulate();
+    const btn = this.boardBtn(which);
+    this.boardArmed = which;
+    btn.textContent = ARMED_LABEL;
+    btn.classList.add('tb__confirm--armed');
+    this.describeBoard(which, true);
+    this.boardTimer = window.setTimeout(() => this.disarmBoard(), POPULATE_CONFIRM_MS);
+  }
+
+  private disarmBoard(): void {
+    window.clearTimeout(this.boardTimer);
+    this.boardTimer = 0;
+    const which = this.boardArmed;
+    this.boardArmed = null;
+    if (!which) return;
+    const btn = this.boardBtn(which);
+    btn.textContent = { save: SAVE_LABEL, new: NEW_LABEL, delete: DELETE_LABEL }[which];
+    btn.classList.remove('tb__confirm--armed');
+    this.describeBoard(which, false);
+  }
+
+  /** Delete a saved board and redraw the picker. The loaded board is not touched. */
+  private deleteSaved(name: string): void {
+    const hadFocus = document.activeElement === this.deleteBtn;
+    this.actions.deleteBoard(name);
+    this.populateBoards();
+    // With the last board gone the button is disabled, and a disabled control
+    // drops focus to the page. Hand it to the nearest thing still usable.
+    if (hadFocus && this.deleteBtn.disabled) this.saveName.focus();
   }
 
   /**
@@ -849,7 +1062,14 @@ export class TransportBar {
       });
   }
 
+  /**
+   * Redraw the saved-board picker. It keeps its place across a redraw: the same
+   * name when that name is still there, otherwise the same position, so after
+   * a delete the picker rests on the board that moved up into the gap.
+   */
   private populateBoards(): void {
+    const prevName = this.loadSelect.value;
+    const prevIndex = this.loadSelect.selectedIndex;
     let names: string[];
     try {
       names = this.actions.listBoards() ?? [];
@@ -866,11 +1086,16 @@ export class TransportBar {
     const empty = names.length === 0;
     this.loadSelect.disabled = empty;
     this.loadBtn.disabled = empty;
+    this.deleteBtn.disabled = empty;
     if (empty) {
       const opt = document.createElement('option');
       opt.value = '';
       opt.textContent = '— NONE SAVED —';
       this.loadSelect.appendChild(opt);
+    } else if (names.includes(prevName)) {
+      this.loadSelect.value = prevName;
+    } else {
+      this.loadSelect.selectedIndex = Math.min(Math.max(prevIndex, 0), names.length - 1);
     }
   }
 

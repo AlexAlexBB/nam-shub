@@ -63,9 +63,12 @@ export class StepSource implements EventSource {
       for (const [padId, row] of rowEntries) {
         if (row[step] === true) out.push({ padId, time, beat });
       }
-      // Half a step past the one just emitted: always beyond it, always short
-      // of the next slot, at this step length or any the user switches to.
-      this.nextBeat = beat + stepBeats * 0.5;
+      // Just past the step just emitted, by half the shortest step the walk
+      // accepts: always beyond it, and always short of the next slot at any
+      // step length, since no step is shorter than MIN_STEP_BEATS. Half the
+      // CURRENT step would not do: shorten the step from 4 beats to 0.25 just
+      // after beat 4 and a guard at beat 6 mutes the sixteenths in between.
+      this.nextBeat = beat + MIN_STEP_BEATS * 0.5;
     }
   }
 }

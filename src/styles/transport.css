@@ -340,6 +340,16 @@
   min-width: 11ch;
 }
 
+/* DELETE shares a flex row with the picker, so nothing but its own text sizes
+   it. The floor is the idle label spelled out (six glyphs, their letter-spacing,
+   the button's padding and border), so the shorter SURE? cannot shrink it and
+   slide the confirming press out from under the pointer. NEW BOARD is full
+   width and has no such problem. */
+.tb__save,
+.tb__delete {
+  min-width: calc(6ch + 6 * 0.16em + 1.4em + 2px);
+}
+
 .tb__populate-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(86px, 1fr));
@@ -371,7 +381,10 @@
 .tb__populate.tb__populate--armed:focus-visible,
 .tb__randomize.tb__randomize--armed,
 .tb__randomize.tb__randomize--armed:hover,
-.tb__randomize.tb__randomize--armed:focus-visible {
+.tb__randomize.tb__randomize--armed:focus-visible,
+.tb__confirm.tb__confirm--armed,
+.tb__confirm.tb__confirm--armed:hover,
+.tb__confirm.tb__confirm--armed:focus-visible {
   background: var(--alert);
   border-color: var(--alert);
   color: #0a0000;

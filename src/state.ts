@@ -9,7 +9,7 @@
 
 import { defaultGlitchConfig, type GlitchConfig } from './audio/fxGlitch';
 import { BEATS_PER_BAR } from './transport/Transport';
-import type { VoiceParams } from './tts/types';
+import type { EngineId, VoiceParams } from './tts/types';
 
 export interface GlitchState {
   /** Master macro 0..1 driving everything below. */
@@ -102,7 +102,8 @@ export function defaultEffects(): Record<EffectId, EffectState> {
 }
 
 export type PadId = string; // 'p0' to 'p63'
-export type EngineId = 'sam' | 'mespeak' | 'kokoro';
+// Declared in tts/types, which imports nothing from this module.
+export type { EngineId };
 export const PAD_COUNT = 64;
 export const BANK_SIZE = 16;
 export const STEP_BEATS_VALUES = [0.25, 0.5, 1, 2, 4] as const;

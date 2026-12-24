@@ -1,6 +1,7 @@
 import {
   BANK_SIZE,
   STEP_BEATS_VALUES,
+  defaultBoardState,
   defaultPad,
   padIndex,
   snapStepCount,
@@ -22,6 +23,7 @@ import {
   type PopulateMode,
 } from '../board/populate';
 import {
+  deleteLocal,
   exportBoardFile,
   importBoardFile,
   listLocal,
@@ -650,6 +652,38 @@ export function createBoardActions(deps: ActionDeps): BoardActions {
 
     listBoards() {
       return listLocal();
+    },
+
+    /**
+     * Replace the board with a blank one: the same swap a load makes, with the
+     * defaults as the board being loaded. The confirm gesture lives in the UI.
+     *
+     * The autosave slot is deliberately not cleared here. `applyBoard` goes
+     * through `store.replace`, which emits, so the running autosave writes the
+     * blank board into the slot a moment later and a reload comes back to it.
+     * Clearing the slot instead would be undone by that same write, and if it
+     * ever did stick it would be wrong: `hydrate` reads an empty slot as a
+     * first visit and hands out a board filled at random, which is not what
+     * was asked for. Named boards are not touched.
+     */
+    newBoard() {
+      applyBoard(defaultBoardState());
+      notify('BLANK BOARD LOADED');
+    },
+
+    /**
+     * Remove a named board from the shelf. Storage only: the board on screen
+     * stays as it is, even when it was loaded from the name being deleted.
+     */
+    deleteBoard(name) {
+      const key = name.trim();
+      // Asked first because `deleteLocal` answers false for both a missing name
+      // and a refused write, and the user is owed the difference.
+      if (!listLocal().includes(key)) {
+        notify(`NO BOARD STORED UNDER "${name}"`);
+        return;
+      }
+      notify(deleteLocal(key) ? `BOARD "${key}" DELETED` : 'STORAGE REFUSED THE WRITE');
     },
 
     async shareUrl() {

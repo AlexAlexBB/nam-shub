@@ -66,6 +66,25 @@ export function semitonesToRatio(semitones: number): number {
 }
 
 /**
+ * Most grains allowed to stack on any one output sample.
+ *
+ * Overlap is grain length over hop, and the persisted format allows 2000 ms
+ * grains at 500 a second (src/board/codec.ts), a thousand-way overlap. That
+ * is a thousand samples of work per output sample, run synchronously on the
+ * main thread: ten seconds of speech held the page for over twenty seconds,
+ * and a share link could do it on every reload. The format is frozen, so the
+ * bound lives here instead. Past it the render spaces grains further apart
+ * than the density asks for. Little of that is audible: the output is
+ * normalised by the summed windows, so sixteen stacked grains already average
+ * into the same level of smear a thousand would.
+ *
+ * Every preset sits far below the cap (the densest is 60 ms at 85 a second,
+ * an overlap of about 5), so any setting under it renders sample for sample
+ * as it did before the cap existed.
+ */
+export const MAX_GRAIN_OVERLAP = 16;
+
+/**
  * Hop (grain spacing) in samples for a given density (grains/sec). Clamped to
  * at least 1 sample so huge densities cannot produce unbounded grains.
  */
@@ -95,9 +114,13 @@ export function resampleGrainInto(
 ): void {
   const grainLen = window.length;
   const r = ratio > 0 ? ratio : 1;
-  for (let i = 0; i < grainLen; i++) {
+  // Only the part of the grain that lands inside `out`. A grain longer than
+  // the output is mostly past its end, and walking that tail sample by sample
+  // only to discard it was most of the work of such a render.
+  const first = Math.max(0, -outStart);
+  const end = Math.min(grainLen, out.length - outStart);
+  for (let i = first; i < end; i++) {
     const outIdx = outStart + i;
-    if (outIdx < 0 || outIdx >= out.length) continue;
     // Position within the resampled grain, in source samples.
     const offset = reverse ? (grainLen - 1 - i) * r : i * r;
     const readPos = srcStart + offset;
@@ -124,7 +147,11 @@ export function granularRenderChannel(
   const { rng } = opts;
   const grainSamples = Math.max(2, Math.round((opts.grainSize / 1000) * sampleRate));
   const window = hannWindow(grainSamples);
-  const hop = hopForDensity(opts.density, sampleRate);
+  // Spaced no closer than MAX_GRAIN_OVERLAP allows; see there.
+  const hop = Math.max(
+    hopForDensity(opts.density, sampleRate),
+    Math.ceil(grainSamples / MAX_GRAIN_OVERLAP),
+  );
   const outputLen =
     opts.durationSec != null ? Math.max(1, Math.round(opts.durationSec * sampleRate)) : src.length;
 

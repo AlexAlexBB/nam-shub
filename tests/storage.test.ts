@@ -321,6 +321,47 @@ describe('named boards', () => {
     expect(listLocal()).toEqual(['keep']);
   });
 
+  // The shelf used to be a plain object, so `__proto__` hit the prototype
+  // setter (save reported success and stored nothing) and `constructor` was
+  // "in" every map, inherited from Object.prototype.
+  it('stores, lists, loads and deletes names that collide with Object.prototype', () => {
+    const b = defaultBoard();
+    b.pads[0].text = 'proto line';
+    for (const name of ['__proto__', 'constructor', 'toString', 'hasOwnProperty']) {
+      expect(saveLocal(name, b), name).toBe(true);
+      expect(listLocal(), name).toContain(name);
+      expect(loadLocal(name)?.pads[0].text, name).toBe('proto line');
+    }
+    expect(listLocal()).toHaveLength(4);
+    expect(deleteLocal('__proto__')).toBe(true);
+    expect(deleteLocal('constructor')).toBe(true);
+    expect(listLocal()).toEqual(['hasOwnProperty', 'toString']);
+  });
+
+  it('does not report inherited names as saved boards', () => {
+    saveLocal('keep', defaultBoard());
+    for (const name of ['constructor', 'toString', '__proto__', 'valueOf']) {
+      expect(loadLocal(name), name).toBeNull();
+      expect(deleteLocal(name), name).toBe(false);
+    }
+    expect(listLocal()).toEqual(['keep']);
+  });
+
+  it('writes a __proto__ board as an ordinary key in the same JSON shape', () => {
+    const b = defaultBoard();
+    expect(saveLocal('__proto__', b)).toBe(true);
+    expect(saveLocal('plain', b)).toBe(true);
+    // Byte-compatible with what older builds wrote and read: one flat object.
+    expect(localStorage.getItem('rb.boards')).toBe(
+      `{"__proto__":${JSON.stringify(serializeBoard(b))},"plain":${JSON.stringify(serializeBoard(b))}}`,
+    );
+    // And a blob that already holds the key, written by hand or another build,
+    // reads back as a board rather than as a prototype.
+    localStorage.setItem('rb.boards', `{"__proto__":${JSON.stringify(serializeBoard(b))}}`);
+    expect(listLocal()).toEqual(['__proto__']);
+    expect(loadLocal('__proto__')).not.toBeNull();
+  });
+
   it('survives a corrupt rb.boards blob', () => {
     for (const junk of ['not json at all', '[1,2,3]', 'null', '{"ok":42}']) {
       localStorage.setItem('rb.boards', junk);

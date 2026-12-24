@@ -35,9 +35,9 @@
     "vitest": "4.1.12"
   },
   "dependencies": {
-    "kokoro-js": "^1.2.1",
-    "mespeak": "^2.0.2",
-    "sam-js": "^0.2.1"
+    "kokoro-js": "1.2.1",
+    "mespeak": "2.0.2",
+    "sam-js": "0.2.1"
   },
   "overrides": {
     "glob": "^15.0.0",

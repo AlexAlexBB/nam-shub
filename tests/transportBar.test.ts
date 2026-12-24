@@ -1112,6 +1112,488 @@ describe('RANDOMIZE', () => {
   });
 });
 
+describe('every two-press button', () => {
+  beforeEach(() => {
+    actions.listBoards = () => ['ALPHA'];
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each(['.tb__randomize', '.tb__populate', '.tb__new', '.tb__delete'])(
+    '%s announces its label and stands down when focus leaves',
+    (sel) => {
+      mount(el, actions);
+      (el.querySelector('.tb__more-btn') as HTMLElement).click();
+      const btn = el.querySelector(sel) as HTMLButtonElement;
+      const label = btn.textContent;
+      expect(btn.getAttribute('aria-live')).toBe('polite');
+      btn.focus();
+      btn.click();
+      expect(btn.textContent).toBe('SURE?');
+      btn.blur();
+      expect(btn.textContent).toBe(label);
+    },
+  );
+});
+
+describe('two presses are two decisions', () => {
+  beforeEach(() => {
+    actions.listBoards = () => ['ALPHA', 'BETA'];
+    actions.deleteBoard = vi.fn();
+    actions.newBoard = vi.fn();
+  });
+  const openMenu = (): void => {
+    mount(el, actions);
+    (el.querySelector('.tb__more-btn') as HTMLElement).click();
+  };
+
+  it.each(['Enter', ' '])('swallows a held %j, which would click again', (key) => {
+    openMenu();
+    const del = el.querySelector('.tb__delete') as HTMLButtonElement;
+    const press = (repeat: boolean) =>
+      del.dispatchEvent(new KeyboardEvent('keydown', { key, repeat, cancelable: true }));
+    expect(press(false)).toBe(true); // left alone: the browser clicks
+    expect(press(true)).toBe(false); // cancelled: it does not
+  });
+
+  it('takes a double-click as one press, and a slower second click as yes', () => {
+    openMenu();
+    const del = el.querySelector('.tb__delete') as HTMLButtonElement;
+    const click = (detail: number, at: number): void => {
+      const e = new MouseEvent('click', { bubbles: true, cancelable: true, detail });
+      Object.defineProperty(e, 'timeStamp', { value: at });
+      del.dispatchEvent(e);
+    };
+    click(1, 1000);
+    click(2, 1120);
+    expect(del.textContent).toBe('SURE?');
+    expect(actions.deleteBoard).not.toHaveBeenCalled();
+    click(3, 1580); // 460 ms on: still a double-click by Windows' default
+    expect(actions.deleteBoard).not.toHaveBeenCalled();
+    click(4, 2100);
+    expect(actions.deleteBoard).toHaveBeenCalledExactlyOnceWith('ALPHA');
+  });
+
+  it('clears the save name on NEW BOARD, so the next SAVE cannot overwrite', () => {
+    openMenu();
+    const name = el.querySelector('.tb__save-name') as HTMLInputElement;
+    name.value = 'SONG A';
+    const btn = el.querySelector('.tb__new') as HTMLButtonElement;
+    btn.click();
+    expect(name.value).toBe('SONG A');
+    btn.click();
+    expect(actions.newBoard).toHaveBeenCalledOnce();
+    expect(name.value).toBe('');
+  });
+});
+
+describe('BOARD — NEW BOARD and DELETE', () => {
+  let saved: string[];
+  const open = (): void => {
+    (el.querySelector('.tb__more-btn') as HTMLElement).click();
+  };
+  const newBtn = () => el.querySelector('.tb__new') as HTMLButtonElement;
+  const delBtn = () => el.querySelector('.tb__delete') as HTMLButtonElement;
+  const pick = () => el.querySelector('.tb__load-name') as HTMLSelectElement;
+  const menu = () => el.querySelector('.tb__menu') as HTMLElement;
+  const names = (): string[] => [...pick().options].map((o) => o.value);
+  const isArmed = (b: HTMLElement): boolean => b.classList.contains('tb__confirm--armed');
+
+  beforeEach(() => {
+    saved = ['ALPHA', 'BETA', 'GAMMA'];
+    actions.listBoards = () => [...saved];
+    actions.newBoard = vi.fn();
+    actions.deleteBoard = vi.fn((name: string) => {
+      saved = saved.filter((n) => n !== name);
+    });
+    actions.populateBank = vi.fn();
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('renders both as real buttons inside the menu', () => {
+    mount(el, actions);
+    for (const b of [newBtn(), delBtn()]) {
+      expect(b).not.toBeNull();
+      expect(b.tagName).toBe('BUTTON');
+      expect(b.type).toBe('button');
+      expect(menu().contains(b)).toBe(true);
+      expect(b.tabIndex).toBe(0);
+    }
+    expect(newBtn().textContent).toBe('NEW BOARD');
+    expect(delBtn().textContent).toBe('DELETE');
+    // DELETE shares the row with the picker it acts on.
+    expect(delBtn().parentElement).toBe(pick().parentElement);
+  });
+
+  it('names both by what they do, leading with the visible label', () => {
+    mount(el, actions);
+    expect(newBtn().getAttribute('aria-label')).toBe(
+      'NEW BOARD — REPLACE THIS BOARD WITH A BLANK ONE',
+    );
+    expect(delBtn().getAttribute('aria-label')).toBe(
+      'DELETE — REMOVE THE SELECTED SAVED BOARD FROM THIS DEVICE',
+    );
+    for (const b of [newBtn(), delBtn()]) {
+      expect(b.title).toBe(b.getAttribute('aria-label'));
+      b.click();
+      expect(b.getAttribute('aria-label')!.startsWith('SURE? — CONFIRM')).toBe(true);
+      expect(b.title).toBe(b.getAttribute('aria-label'));
+    }
+  });
+
+  it('adds no dismissible surface of its own', () => {
+    mount(el, actions);
+    expect(el.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+  });
+
+  describe('NEW BOARD', () => {
+    it('arms on the first press and acts on the second', () => {
+      mount(el, actions);
+      open();
+      newBtn().click();
+      expect(actions.newBoard).not.toHaveBeenCalled();
+      expect(newBtn().textContent).toBe('SURE?');
+      expect(isArmed(newBtn())).toBe(true);
+
+      newBtn().click();
+      expect(actions.newBoard).toHaveBeenCalledTimes(1);
+      expect(newBtn().textContent).toBe('NEW BOARD');
+      expect(isArmed(newBtn())).toBe(false);
+    });
+
+    it('stands down when the confirming press does not come', () => {
+      mount(el, actions);
+      open();
+      newBtn().click();
+      vi.advanceTimersByTime(3000);
+      expect(newBtn().textContent).toBe('NEW BOARD');
+      expect(isArmed(newBtn())).toBe(false);
+      // A press after the window is a fresh arming, not the confirmation.
+      newBtn().click();
+      expect(actions.newBoard).not.toHaveBeenCalled();
+    });
+
+    it('disarms on every way the menu closes', () => {
+      mount(el, actions);
+      const dismissals: Array<[string, () => void]> = [
+        ['the ••• button', () => (el.querySelector('.tb__more-btn') as HTMLElement).click()],
+        ['Escape', esc],
+        [
+          'a click outside',
+          () => document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })),
+        ],
+      ];
+      for (const [how, dismiss] of dismissals) {
+        open();
+        newBtn().click();
+        expect(isArmed(newBtn())).toBe(true);
+        dismiss();
+        // Asserted before the menu is re-opened: opening disarms as well.
+        expect(isArmed(newBtn()), how).toBe(false);
+        expect(menu().hidden, how).toBe(true);
+      }
+      expect(actions.newBoard).not.toHaveBeenCalled();
+    });
+
+    it('stands down when focus moves off it, with the menu still open', () => {
+      mount(el, actions);
+      open();
+      newBtn().focus();
+      newBtn().click();
+      expect(isArmed(newBtn())).toBe(true);
+      (el.querySelector('.tb__save-name') as HTMLInputElement).focus();
+      expect(isArmed(newBtn())).toBe(false);
+      expect(newBtn().textContent).toBe('NEW BOARD');
+      expect(menu().hidden).toBe(false);
+      newBtn().click();
+      expect(actions.newBoard).not.toHaveBeenCalled();
+    });
+
+    it('leaves the menu open after acting', () => {
+      mount(el, actions);
+      open();
+      newBtn().click();
+      newBtn().click();
+      expect(menu().hidden).toBe(false);
+    });
+  });
+
+  describe('DELETE', () => {
+    it('arms on the first press, naming the board, and deletes it on the second', () => {
+      mount(el, actions);
+      open();
+      pick().value = 'BETA';
+      delBtn().click();
+      expect(actions.deleteBoard).not.toHaveBeenCalled();
+      expect(delBtn().textContent).toBe('SURE?');
+      expect(isArmed(delBtn())).toBe(true);
+      expect(delBtn().getAttribute('aria-label')).toBe(
+        'SURE? — CONFIRM: DELETE THE SAVED BOARD "BETA"',
+      );
+
+      delBtn().click();
+      expect(actions.deleteBoard).toHaveBeenCalledTimes(1);
+      expect(actions.deleteBoard).toHaveBeenCalledWith('BETA');
+      expect(delBtn().textContent).toBe('DELETE');
+      expect(isArmed(delBtn())).toBe(false);
+    });
+
+    it('refreshes the list after a delete and keeps the picker in place', () => {
+      mount(el, actions);
+      open();
+      pick().value = 'BETA';
+      delBtn().click();
+      delBtn().click();
+      expect(names()).toEqual(['ALPHA', 'GAMMA']);
+      // The board that moved into the deleted one's place, not a jump to the top.
+      expect(pick().value).toBe('GAMMA');
+      expect(menu().hidden).toBe(false);
+    });
+
+    it('never loads, saves or replaces anything', () => {
+      const replace = vi.spyOn(store, 'replace');
+      const before = store.state.board;
+      mount(el, actions);
+      open();
+      delBtn().click();
+      delBtn().click();
+      expect(actions.deleteBoard).toHaveBeenCalledWith('ALPHA');
+      expect(actions.loadBoard).not.toHaveBeenCalled();
+      expect(actions.saveBoard).not.toHaveBeenCalled();
+      expect(actions.newBoard).not.toHaveBeenCalled();
+      expect(replace).not.toHaveBeenCalled();
+      expect(store.state.board).toBe(before);
+    });
+
+    it('stands down when the confirming press does not come', () => {
+      mount(el, actions);
+      open();
+      delBtn().click();
+      vi.advanceTimersByTime(3000);
+      expect(delBtn().textContent).toBe('DELETE');
+      expect(isArmed(delBtn())).toBe(false);
+      delBtn().click();
+      expect(actions.deleteBoard).not.toHaveBeenCalled();
+      expect(names()).toEqual(['ALPHA', 'BETA', 'GAMMA']);
+    });
+
+    it('stands down when the picker moves to another board', () => {
+      // Armed for ALPHA, the next press must delete neither BETA nor ALPHA.
+      mount(el, actions);
+      open();
+      delBtn().click();
+      pick().value = 'BETA';
+      pick().dispatchEvent(new Event('change', { bubbles: true }));
+      expect(isArmed(delBtn())).toBe(false);
+      delBtn().click();
+      expect(actions.deleteBoard).not.toHaveBeenCalled();
+      expect(delBtn().getAttribute('aria-label')).toContain('"BETA"');
+    });
+
+    it('stands down when focus moves off it', () => {
+      mount(el, actions);
+      open();
+      delBtn().focus();
+      delBtn().click();
+      expect(isArmed(delBtn())).toBe(true);
+      newBtn().focus();
+      expect(isArmed(delBtn())).toBe(false);
+      expect(delBtn().textContent).toBe('DELETE');
+      expect(actions.deleteBoard).not.toHaveBeenCalled();
+    });
+
+    it('disarms when the menu closes', () => {
+      mount(el, actions);
+      open();
+      delBtn().click();
+      esc();
+      expect(isArmed(delBtn())).toBe(false);
+      expect(actions.deleteBoard).not.toHaveBeenCalled();
+    });
+
+    it('is disabled with nothing saved, and once the last board goes', () => {
+      saved = ['ONLY'];
+      mount(el, actions);
+      open();
+      expect(delBtn().disabled).toBe(false);
+      delBtn().focus();
+      delBtn().click();
+      delBtn().click();
+      expect(actions.deleteBoard).toHaveBeenCalledWith('ONLY');
+      expect(delBtn().disabled).toBe(true);
+      expect((el.querySelector('.tb__load') as HTMLButtonElement).disabled).toBe(true);
+      // Focus was on a button that has just gone inert; it is handed on inside
+      // the menu rather than dropped to the page.
+      expect(menu().contains(document.activeElement)).toBe(true);
+      expect(menu().hidden).toBe(false);
+    });
+  });
+
+  it('arms only one confirm at a time, across the whole menu', () => {
+    mount(el, actions);
+    open();
+    const scifi = el.querySelector('.tb__populate[data-mode="scifi"]') as HTMLButtonElement;
+
+    newBtn().click();
+    delBtn().click();
+    expect(isArmed(newBtn())).toBe(false);
+    expect(newBtn().textContent).toBe('NEW BOARD');
+    expect(isArmed(delBtn())).toBe(true);
+
+    scifi.click();
+    expect(isArmed(delBtn())).toBe(false);
+    expect(scifi.classList.contains('tb__populate--armed')).toBe(true);
+
+    newBtn().click();
+    expect(scifi.classList.contains('tb__populate--armed')).toBe(false);
+    expect(isArmed(newBtn())).toBe(true);
+
+    expect(actions.newBoard).not.toHaveBeenCalled();
+    expect(actions.deleteBoard).not.toHaveBeenCalled();
+    expect(actions.populateBank).not.toHaveBeenCalled();
+  });
+
+  describe('SAVE over a stored board', () => {
+    const saveBtn = () => el.querySelector('.tb__save') as HTMLButtonElement;
+    const field = () => el.querySelector('.tb__save-name') as HTMLInputElement;
+    const swapBoard = (name = 'UNTITLED'): void =>
+      store.replace({ board: { ...defaultState().board, name }, session: store.state.session });
+    beforeEach(() => {
+      actions.saveBoard = vi.fn((name: string) => {
+        saved = [...new Set([...saved, name])].sort();
+      });
+      actions.newBoard = vi.fn(() => swapBoard());
+      // As the real one does: the name inside a stored board stays UNTITLED.
+      actions.loadBoard = vi.fn(() => swapBoard());
+      mount(el, actions);
+      open();
+    });
+
+    it('asks before an unnamed board replaces an earlier unnamed one', () => {
+      saveBtn().click();
+      expect(actions.saveBoard).toHaveBeenCalledExactlyOnceWith('UNTITLED'); // a free name
+      newBtn().click();
+      newBtn().click();
+      saveBtn().click();
+      expect(actions.saveBoard).toHaveBeenCalledOnce();
+      expect(isArmed(saveBtn())).toBe(true);
+      expect(saveBtn().getAttribute('aria-label')).toContain('REPLACE THE SAVED BOARD "UNTITLED"');
+      saveBtn().click();
+      expect(actions.saveBoard).toHaveBeenCalledTimes(2);
+      expect(saveBtn().textContent).toBe('SAVE');
+    });
+
+    it('does not ask when a board is saved again under its own name', () => {
+      field().value = 'SONG A';
+      saveBtn().click();
+      saveBtn().click();
+      expect(actions.saveBoard).toHaveBeenCalledTimes(2);
+      pick().value = 'BETA';
+      (el.querySelector('.tb__load') as HTMLElement).click();
+      field().value = '';
+      saveBtn().click();
+      expect(actions.saveBoard).toHaveBeenLastCalledWith('BETA');
+    });
+
+    it('aims at the board just loaded, not the name left from an earlier save', () => {
+      field().value = 'SONG A';
+      saveBtn().click();
+      pick().value = 'BETA';
+      (el.querySelector('.tb__load') as HTMLElement).click();
+      expect(field().value).toBe('BETA');
+      saveBtn().click();
+      expect(actions.saveBoard).toHaveBeenLastCalledWith('BETA');
+    });
+
+    it('shows in the field which board an armed SAVE would replace', () => {
+      saved = ['ALPHA', 'UNTITLED'];
+      saveBtn().click();
+      expect(isArmed(saveBtn())).toBe(true);
+      expect(field().value).toBe('UNTITLED');
+    });
+
+    it('asks after RANDOMIZE, which leaves a different board on screen', () => {
+      actions.randomizeBoard = vi.fn();
+      field().value = 'SONG A';
+      saveBtn().click();
+      const rnd = [...el.querySelectorAll('button')].find((b) => b.textContent === 'RANDOMIZE')!;
+      rnd.click();
+      rnd.click();
+      saveBtn().click();
+      expect(actions.saveBoard).toHaveBeenCalledOnce();
+      expect(isArmed(saveBtn())).toBe(true);
+    });
+
+    it.each(['LOAD', 'RANDOMIZE', 'an import'])('an armed SAVE does not outlive %s', (how) => {
+      // No blur here, as on macOS, where a click does not focus a button.
+      actions.randomizeBoard = vi.fn();
+      const rnd = [...el.querySelectorAll('button')].find((b) => b.textContent === 'RANDOMIZE')!;
+      if (how === 'RANDOMIZE') rnd.click();
+      pick().value = 'BETA';
+      field().value = 'ALPHA';
+      saveBtn().click();
+      expect(isArmed(saveBtn())).toBe(true);
+      if (how === 'LOAD') (el.querySelector('.tb__load') as HTMLElement).click();
+      else if (how === 'an import') swapBoard();
+      else {
+        rnd.click();
+        if (!vi.mocked(actions.randomizeBoard).mock.calls.length) rnd.click();
+        expect(actions.randomizeBoard).toHaveBeenCalledOnce();
+      }
+      saveBtn().click();
+      expect(actions.saveBoard).not.toHaveBeenCalledWith('ALPHA');
+    });
+
+    it('sees through spaces around a name from a hand-edited file', () => {
+      swapBoard(' ALPHA ');
+      saveBtn().click();
+      expect(actions.saveBoard).not.toHaveBeenCalled();
+      expect(isArmed(saveBtn())).toBe(true);
+    });
+
+    it('stands down when the name is edited, and still asks after a refused write', () => {
+      field().value = 'ALPHA';
+      saveBtn().click();
+      expect(isArmed(saveBtn())).toBe(true);
+      field().value = 'ALPHAS';
+      field().dispatchEvent(new Event('input'));
+      expect(isArmed(saveBtn())).toBe(false);
+      actions.saveBoard = vi.fn(); // storage refuses
+      saveBtn().click();
+      saved = [...saved, 'ALPHAS'];
+      saveBtn().click();
+      expect(actions.saveBoard).toHaveBeenCalledOnce();
+      expect(isArmed(saveBtn())).toBe(true);
+    });
+  });
+
+  it('shows a save in the picker without re-opening the menu', () => {
+    actions.saveBoard = vi.fn((name: string) => {
+      saved = [...saved, name].sort();
+    });
+    mount(el, actions);
+    open();
+    pick().value = 'BETA';
+    (el.querySelector('.tb__save-name') as HTMLInputElement).value = 'DELTA';
+    (el.querySelector('.tb__save') as HTMLElement).click();
+    expect(names()).toEqual(['ALPHA', 'BETA', 'DELTA', 'GAMMA']);
+    expect(pick().value).toBe('BETA');
+  });
+
+  it('drops its pending timer when the bar goes away', () => {
+    const bar = mount(el, actions);
+    open();
+    newBtn().click();
+    bar.destroy();
+    expect(() => vi.advanceTimersByTime(5000)).not.toThrow();
+  });
+});
+
 describe('APP section', () => {
   function fakeInstaller(initial: InstallState) {
     let state = initial;

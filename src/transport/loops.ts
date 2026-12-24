@@ -8,7 +8,7 @@
 import { padIndex, snapLoopOffset, type Pad, type PadId, type PadLoop, type Store } from '../state';
 import { transportNow, type EventSource, type TriggerEvent } from './Scheduler';
 import type { Transport } from './Transport';
-import { EPSILON, LATE_SNAP_BEATS, MAX_LAUNCH_LATENESS } from './timing';
+import { EPSILON, LATE_SNAP_BEATS, MAX_LAUNCH_LATENESS, MAX_SLOT_LATENESS } from './timing';
 
 /**
  * Two hits closer together than this read as one flammed hit rather than two.
@@ -63,6 +63,13 @@ function offsetOf(loop: PadLoop): number {
 interface LoopRuntime {
   /** Beat the next tempo-locked event lands on. */
   nextBeat: number;
+  /**
+   * When `nextBeat` was due, as of the last window: ahead of the horizon then,
+   * so not yet sounded. Null until a window has looked at this cursor.
+   */
+  dueTime: number | null;
+  /** When this loop last sounded, the caller's launch hit included. */
+  lastHit: number;
   /** Wall-clock anchor for free loops; events at `originTime + n * period`. */
   originTime: number;
   /** Index of the next free event. */
@@ -153,6 +160,8 @@ export class LoopManager implements EventSource {
     // seconds mid-loop picks up the other cursor already in phase.
     this.runtime.set(padId, {
       nextBeat,
+      dueTime: null,
+      lastHit: queued ? -Infinity : now,
       originTime: now,
       nextIndex: queued ? 0 : 1,
       period: Math.max(MIN_LOOP_SECONDS, value),
@@ -205,6 +214,7 @@ export class LoopManager implements EventSource {
       rt.nextBeat = nextSlot(tr, tr.beatAt(from), Math.max(MIN_LOOP_BEATS, value), offset);
       rt.firstBeat = rt.nextBeat;
     }
+    rt.dueTime = null;
     rt.pendingLaunch = false;
     rt.mode = mode;
   }
@@ -245,11 +255,26 @@ export class LoopManager implements EventSource {
       // offset grid, so the two are a period apart only when the offset happens
       // to agree with the launch beat. At offset 2 on a 4-beat loop launched on
       // beat 16 the first repeat is beat 18, one second at 120 BPM, not two.
-      const lateness = from - tr.timeAt(rt.nextBeat);
+      const slotTime = tr.timeAt(rt.nextBeat);
+      const lateness = from - slotTime;
       const slot = nextSlot(tr, rt.nextBeat, beats, offset);
-      const clearS = tr.timeAt(slot) - tr.timeAt(rt.nextBeat);
-      if (rt.pendingLaunch && lateness <= MAX_LAUNCH_LATENESS && lateness <= clearS / 2) {
+      const clearS = tr.timeAt(slot) - slotTime;
+      //
+      // A running loop's repeat is dragged in only when the grid moved under
+      // it: it was due ahead of the horizon, and a tempo rise or a RE-SYNC
+      // brought it forward. On a 32-bar loop dropping it is a whole pass of
+      // silence. A slot that was behind the horizon all along (the first repeat
+      // of a loop started just before it, or one lost to a stall) is skipped,
+      // and so is one that would land on the heels of the loop's previous hit.
+      const wanted = rt.pendingLaunch
+        ? lateness <= MAX_LAUNCH_LATENESS
+        : rt.dueTime !== null &&
+          slotTime < rt.dueTime - 1e-6 &&
+          lateness <= MAX_SLOT_LATENESS &&
+          from - rt.lastHit >= clearS / 2;
+      if (wanted && lateness <= clearS / 2) {
         out.push({ padId, time: from, beat: rt.nextBeat });
+        rt.lastHit = from;
         rt.nextBeat = slot;
       }
       rt.pendingLaunch = false;
@@ -260,9 +285,11 @@ export class LoopManager implements EventSource {
 
     for (let time = tr.timeAt(rt.nextBeat); time < to; time = tr.timeAt(rt.nextBeat)) {
       out.push({ padId, time, beat: rt.nextBeat });
+      rt.lastHit = time;
       rt.pendingLaunch = false;
       rt.nextBeat = nextSlot(tr, rt.nextBeat, beats, offset);
     }
+    rt.dueTime = tr.timeAt(rt.nextBeat);
   }
 
   /** Free-running: wall-clock seconds from the launch, ignoring tempo entirely. */

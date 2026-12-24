@@ -8,7 +8,15 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createBoardActions, type BoardActions } from '../src/app/actions';
 import { paintFlag } from '../src/app/frame';
-import { Store, defaultState, BANK_SIZE, type Pad, type PadId } from '../src/state';
+import {
+  Store,
+  defaultBoardState,
+  defaultState,
+  BANK_SIZE,
+  type Pad,
+  type PadId,
+} from '../src/state';
+import { loadAutosave, saveAutosave, startAutosave } from '../src/board/storage';
 import { Transport } from '../src/transport/Transport';
 import { TapTempo } from '../src/transport/tap';
 import type { LoopStatus } from '../src/transport/loops';
@@ -917,6 +925,166 @@ describe('loading a board replaces everything it should', () => {
     expect(h.store.state.board.pads[0].text).toBe('live line');
     expect(h.renders.reset).not.toHaveBeenCalled();
     expect(h.notify).toHaveBeenCalledWith(expect.stringContaining('NO BOARD STORED'));
+  });
+});
+
+describe('newBoard — a blank board over the current one', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    h.store.set((s) => {
+      s.board.name = 'LIVE';
+      s.board.masterGain = 0.4;
+      s.board.pads[0].text = 'live line';
+      s.board.pads[0].gain = 0.5;
+      s.session.playing = true;
+      s.session.activeBank = 2;
+    });
+    h.actions.setTempo(200);
+    vi.clearAllMocks();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('swaps in the default board through store.replace', () => {
+    const replace = vi.spyOn(h.store, 'replace');
+    const before = h.store.state.board;
+    h.actions.newBoard();
+    expect(replace).toHaveBeenCalledTimes(1);
+    // The board is a new object, which is what the UI rebuilds on, and nothing
+    // was written onto the old one on the way.
+    expect(h.store.state.board).not.toBe(before);
+    expect(before.pads[0].text).toBe('live line');
+    expect(h.store.state.board).toEqual(defaultBoardState());
+  });
+
+  it('silences the old board, drops its audio and re-renders the new one', () => {
+    h.actions.newBoard();
+    expect(h.loops.panic).toHaveBeenCalledTimes(1);
+    expect(h.words.panic).toHaveBeenCalledTimes(1);
+    expect(h.voices.panic).toHaveBeenCalledTimes(1);
+    expect(h.renders.reset).toHaveBeenCalledTimes(1);
+    expect(h.prerenderBoard).toHaveBeenCalledTimes(1);
+    expect(h.store.state.session.playing).toBe(false);
+    expect(h.store.state.session.padRuntime).toEqual({});
+  });
+
+  it('re-funnels tempo and gains from the defaults', () => {
+    h.actions.newBoard();
+    expect(h.transport.bpm).toBe(120);
+    expect(h.store.state.board.tempo).toBe(120);
+    expect(h.audio.setMasterGain).toHaveBeenCalledWith(0.9);
+    expect(h.voices.setPadGain).toHaveBeenCalledWith('p0', 1);
+  });
+
+  it('keeps the session where the user left it', () => {
+    h.actions.newBoard();
+    expect(h.store.state.session.activeBank).toBe(2);
+  });
+
+  it('announces it', () => {
+    h.actions.newBoard();
+    expect(h.notify).toHaveBeenCalledTimes(1);
+    expect(h.notify).toHaveBeenCalledWith(expect.stringContaining('BLANK BOARD'));
+  });
+
+  it('leaves the named boards alone', () => {
+    h.actions.saveBoard('KEEP');
+    h.actions.newBoard();
+    expect(h.actions.listBoards()).toEqual(['KEEP']);
+  });
+
+  it('lands the blank board in the autosave slot, so a reload stays blank', () => {
+    // The slot is overwritten rather than cleared: an empty slot reads as a
+    // first visit, and a first visit is handed a board filled at random.
+    vi.useFakeTimers();
+    saveAutosave(h.store.state.board);
+    expect(loadAutosave()!.pads[0].text).toBe('live line');
+    const stop = startAutosave(h.store);
+    h.actions.newBoard();
+    vi.advanceTimersByTime(1000);
+    stop();
+    const slot = loadAutosave();
+    expect(slot).not.toBeNull();
+    expect(slot).toEqual(defaultBoardState());
+  });
+});
+
+describe('deleteBoard', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    h.store.set((s) => {
+      s.board.pads[0].text = 'first';
+    });
+    h.actions.saveBoard('ALPHA');
+    h.store.set((s) => {
+      s.board.pads[0].text = 'second';
+    });
+    h.actions.saveBoard('BETA');
+    vi.clearAllMocks();
+  });
+
+  it('removes the named board and says so', () => {
+    h.actions.deleteBoard('ALPHA');
+    expect(h.actions.listBoards()).toEqual(['BETA']);
+    expect(h.notify).toHaveBeenCalledWith('BOARD "ALPHA" DELETED');
+  });
+
+  it('does not touch the loaded board, even when that is the one deleted', () => {
+    h.actions.loadBoard('BETA');
+    const loaded = h.store.state.board;
+    const replace = vi.spyOn(h.store, 'replace');
+    const set = vi.spyOn(h.store, 'set');
+    vi.clearAllMocks();
+    h.actions.deleteBoard('BETA');
+    expect(h.store.state.board).toBe(loaded);
+    expect(loaded.pads[0].text).toBe('second');
+    expect(replace).not.toHaveBeenCalled();
+    expect(set).not.toHaveBeenCalled();
+    expect(h.loops.panic).not.toHaveBeenCalled();
+    expect(h.voices.panic).not.toHaveBeenCalled();
+    expect(h.renders.reset).not.toHaveBeenCalled();
+    expect(h.prerenderBoard).not.toHaveBeenCalled();
+  });
+
+  it('reports a name that is not there and deletes nothing', () => {
+    h.actions.deleteBoard('NO SUCH BOARD');
+    expect(h.actions.listBoards()).toEqual(['ALPHA', 'BETA']);
+    expect(h.notify).toHaveBeenCalledWith(expect.stringContaining('NO BOARD STORED'));
+  });
+
+  it('saves, loads and deletes a board named __proto__ like any other', () => {
+    h.store.set((s) => {
+      s.board.pads[0].text = 'proto';
+    });
+    h.actions.saveBoard('__proto__');
+    expect(h.notify).toHaveBeenLastCalledWith('BOARD "__proto__" STORED');
+    expect(h.actions.listBoards()).toEqual(['__proto__', 'ALPHA', 'BETA']);
+    h.actions.loadBoard('ALPHA');
+    h.actions.loadBoard('__proto__');
+    expect(h.store.state.board.pads[0].text).toBe('proto');
+    h.actions.deleteBoard('__proto__');
+    expect(h.notify).toHaveBeenLastCalledWith('BOARD "__proto__" DELETED');
+    expect(h.actions.listBoards()).toEqual(['ALPHA', 'BETA']);
+  });
+
+  it('does not take an inherited name for a saved board', () => {
+    h.actions.deleteBoard('constructor');
+    expect(h.notify).toHaveBeenCalledWith(expect.stringContaining('NO BOARD STORED'));
+    expect(h.actions.listBoards()).toEqual(['ALPHA', 'BETA']);
+  });
+
+  it('reports a refused write instead of claiming the delete', () => {
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('quota');
+    });
+    try {
+      h.actions.deleteBoard('ALPHA');
+    } finally {
+      setItem.mockRestore();
+    }
+    expect(h.actions.listBoards()).toEqual(['ALPHA', 'BETA']);
+    expect(h.notify).toHaveBeenCalledWith('STORAGE REFUSED THE WRITE');
   });
 });
 

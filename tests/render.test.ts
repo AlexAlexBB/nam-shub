@@ -493,6 +493,59 @@ describe('RenderQueue cache-hit supersession', () => {
   });
 });
 
+// A cache hit means the real voice for these settings is on hand, exactly as a
+// landed render does, so it retires the pad's substitution the same way. The
+// substitution outranks `last` in `bufferFor`, so one left behind resurfaces the
+// moment the LRU evicts the real render: a looping pad then repeats in a voice
+// the user switched away from.
+describe('RenderQueue cache hit retires a substitution', () => {
+  const named = (name: string) => ({ name }) as unknown as AudioBuffer;
+  const nameOf = (b: AudioBuffer | undefined) =>
+    (b as unknown as { name: string } | undefined)?.name;
+
+  it('plays the real render, not an old substitute, after eviction', async () => {
+    const cache = new RenderCache(2);
+    const q = new RenderQueue({
+      cache,
+      onState: () => {},
+      // Kokoro's model never arrives, so SAM stands in for it.
+      render: async (i) =>
+        i.engineId === 'kokoro'
+          ? { buffer: named(`sam-for:${i.text}`), engineId: 'sam' }
+          : { buffer: named(`${i.engineId}:${i.text}`), engineId: i.engineId },
+    });
+    const p = defaultPad('p0');
+    p.text = 'HELLO';
+    q.prerender([p]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(nameOf(q.bufferFor(p))).toBe('mespeak:HELLO');
+
+    p.engineId = 'kokoro';
+    q.prerender([p]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(nameOf(q.bufferFor(p))).toBe('sam-for:HELLO');
+    expect(q.isFallback('p0')).toBe(true);
+
+    p.engineId = 'mespeak'; // back to the voice already keyed
+    q.request(p);
+    await vi.advanceTimersByTimeAsync(600); // settles on the cache hit
+    expect(nameOf(q.bufferFor(p))).toBe('mespeak:HELLO');
+    expect(q.isFallback('p0')).toBe(false);
+
+    // Two other pads render and push p0's entry out of the two-entry cache.
+    const o1 = defaultPad('p1');
+    o1.text = 'OTHER1';
+    const o2 = defaultPad('p2');
+    o2.text = 'OTHER2';
+    q.prerender([o1, o2]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(cache.has(cacheKey(renderInputFor(p)))).toBe(false); // evicted
+
+    expect(nameOf(q.bufferFor(p))).toBe('mespeak:HELLO');
+    expect(q.isFallback('p0')).toBe(false);
+  });
+});
+
 describe('RenderQueue emptied pads', () => {
   it('goes silent when the text is cleared, even holding a fallback', async () => {
     const q = new RenderQueue({

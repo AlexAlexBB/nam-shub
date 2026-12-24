@@ -3,6 +3,7 @@ import {
   planGlitch,
   pollGlitch,
   type GlitchConfig,
+  type GlitchMode,
   type GlitchPoll,
 } from '../audio/fxGlitch';
 import type { AudioEngine } from '../audio/AudioEngine';
@@ -57,15 +58,39 @@ export function paintFlag(
  * the next event back on the absolute bar grid instead of firing the backlog
  * that built up during the stop. FREE RUN counts seconds off the audio clock
  * and survives STOP, as a free-running loop does.
+ *
+ * The cursor carries the mode it was written in, because the two count in
+ * different units. Flip the latch and a cursor of 104 seconds read as beats
+ * 200 beats into a set is long overdue, so the rack mutated on the click, off
+ * the bar line. A cursor from the other mode is dropped and re-seeded, exactly
+ * as a freshly armed one is.
  */
 export function stepGlitch(
   config: GlitchConfig,
-  due: number | null,
+  cursor: GlitchCursor | null,
   playing: boolean,
   clock: { beat: number; seconds: number },
-): GlitchPoll {
-  if (config.mode !== 'free' && !playing) return { fire: false, due: null };
-  return pollGlitch(config, due, config.mode === 'free' ? clock.seconds : clock.beat);
+): GlitchStep {
+  const { mode } = config;
+  if (mode !== 'free' && !playing) return { fire: false, cursor: null };
+  const due = cursor?.mode === mode ? cursor.due : null;
+  const poll: GlitchPoll = pollGlitch(config, due, mode === 'free' ? clock.seconds : clock.beat);
+  return { fire: poll.fire, cursor: poll.due === null ? null : { due: poll.due, mode } };
+}
+
+/** Where the glitch mode's next event falls, and the unit that is counted in. */
+export interface GlitchCursor {
+  /** Beats for BAR LOCK, seconds for FREE RUN. */
+  due: number;
+  mode: GlitchMode;
+}
+
+/** One frame's answer from `stepGlitch`. */
+export interface GlitchStep {
+  /** Fire one event now. */
+  fire: boolean;
+  /** The cursor to hold until the next frame; `null` means "not running". */
+  cursor: GlitchCursor | null;
 }
 
 /** What the frame loop reads and paints; each member is the slice it touches. */
@@ -121,11 +146,8 @@ export function startFrameLoop(deps: FrameDeps): void {
   const setFallback = (padId: PadId, on: boolean): void => grid.setFallback(padId, on);
   const setArmed = (padId: PadId, on: boolean): void => grid.setArmed(padId, on);
 
-  /**
-   * Where the glitch mode's next event falls, in whichever unit its mode counts
-   * (see `stepGlitch`); null whenever the mode is not running.
-   */
-  let glitchDue: number | null = null;
+  /** The glitch mode's cursor (see `stepGlitch`); null whenever it is not running. */
+  let glitchCursor: GlitchCursor | null = null;
   /**
    * One rng for the session, rolled forward by every event. A fresh one per
    * event would re-plan the same mutations from the same seed forever, and a
@@ -237,11 +259,11 @@ export function startFrameLoop(deps: FrameDeps): void {
     // Last in the frame, so nothing above it depends on a store write made
     // here, and a fault in it costs the lamps nothing since they are already
     // painted by the time it runs.
-    const glitch = stepGlitch(session.glitch, glitchDue, session.playing, {
+    const glitch = stepGlitch(session.glitch, glitchCursor, session.playing, {
       beat: transport.beatAt(),
       seconds: audio.ctx.currentTime,
     });
-    glitchDue = glitch.due;
+    glitchCursor = glitch.cursor;
     if (glitch.fire) fireGlitch();
   };
 

@@ -8,6 +8,7 @@
  * via `buffer.sampleRate`.
  */
 
+/** Source of truth for engine ids; src/state.ts re-exports it. */
 export type EngineId = 'sam' | 'mespeak' | 'kokoro';
 
 /** A single phoneme with optional stress, in the engine's own alphabet. */
