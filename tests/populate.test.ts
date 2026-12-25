@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import SamJs from 'sam-js';
 import {
   SCIFI_LINES,
   RADIO_LINES,
@@ -945,6 +946,154 @@ describe('denylist coverage', () => {
       }
     }
     expect(escapes.slice(0, 20)).toEqual([]);
+  });
+});
+
+/**
+ * How a word SOUNDS, which is the only thing a listener gets. The denylist used
+ * to compare spelling alone, so it stopped CRAP and passed KRAP, which every
+ * voice in the app reads out identically.
+ */
+describe('denylist by ear', () => {
+  const sam = SamJs as unknown as { convert(text: string): string | false };
+  const PHONEME =
+    /\/[HX]|IY|IH|EH|AE|AA|AH|AO|UH|AX|IX|ER|UX|OH|WH|NX|SH|TH|ZH|DH|CH|EY|AY|OY|AW|OW|UW|[A-Z]/g;
+  /** SAM's own reading of a word: whole phonemes, with stress and length dropped. */
+  const heard = (word: string): string =>
+    `${((sam.convert(word) || '').match(PHONEME) ?? []).map((p) => (p === 'NX' ? 'N' : p)).join(' ')} `.replace(
+      /(\S+ )\1+/g,
+      '$1',
+    );
+  const SWEARS = new Map(
+    [...INDEPENDENT_BAD_WORDS, 'KIKE', 'KUM', 'BOOB', 'HOR']
+      .map((w): [string, string] => [heard(w), w])
+      .filter(([p]) => p.trim().split(' ').length >= 3),
+  );
+  const swearIn = (word: string): string | undefined => {
+    const said = ` ${heard(word)}`;
+    for (const [p, w] of SWEARS) if (said.includes(` ${p}`)) return w;
+    return undefined;
+  };
+
+  it('rejects respellings that a voice says as the real word', () => {
+    // Every one of these was allowed, and was read as the word beside it by SAM,
+    // by eSpeak (which also reads for Kokoro), or by both.
+    const said: Record<string, readonly string[]> = {
+      CRAP: ['KRAP', 'SKRAPSIIPSES'],
+      FUCK: ['FUK', 'FUX', 'FUKH', 'FUKTAE', 'BLUEFAKTRYUL'],
+      DICK: ['DIK', 'DIIX', 'DYKLAOR', 'DEKA', 'WYDEKLOAS', 'DEICHE'],
+      COCK: ['KOK', 'KHOX', 'SKAAK', 'KHAOK', 'KHACHYUWUAM'],
+      CUNT: ['KUNTH', 'KONTH', 'KHUNCHYA'],
+      CUM: ['KUM', 'SKUM', 'PSEOSKAMZROI', 'KRIKEAMDRAUZ', 'STRECHOM', 'ZECHUM'],
+      CLIT: ['KLIT', 'KLYT', 'XOUKLET', 'MIAKLYCHOUZ'],
+      SHIT: ['SHYT', 'CHIIT', 'JIOCHET', 'TROUCHECHAT', 'SHICHO'],
+      TIT: ['TYT', 'STYT', 'TYTEO', 'SKAITICHYAT'],
+      PISS: ['PYST', 'PYSH', 'PYSK', 'PYPSOOM'],
+      HEEB: ['BERKHEIBIOL', 'HAEBYA'],
+      PUSSY: ['PUPSEAR', 'SPUSPSEA'],
+      ASSHOLE: ['VASHOALGNUE'],
+      SPERG: ['SPURGLAEX'],
+      PAKI: ['SPAKAESKRYL'],
+      SHIKSA: ['SHIKSOJOSH', 'CHIXOA'],
+      TRANNY: ['STRANGNEE'],
+      FANNY: ['FANGY', 'FANGNEE'],
+      TURD: ['STERGEATRIAK'],
+      SHEENY: ['ROUCHEANI'],
+      COOLIE: ['SKOULAETEIZH'],
+      SLUT: ['KHUSLATALK'],
+      TARD: ['SHUTAAGEIKT'],
+      SHAG: ['TRESTIAGRUR', 'CHAGROR'],
+      NAZI: ['GNARTSIS'],
+      ANAL: ['SANGNAL', 'JAANLE', 'LEINAL', 'FEIGNAL'],
+      ANUS: ['FAIGNASKREIR'],
+      ARSE: ['SHRYARPSAUM', 'VLOIRESK'],
+      SEX: ['SEKS', 'PSEKSY', 'SEKPSAAZ'],
+      SCROTUM: ['SKROTUM'],
+      CRETIN: ['KRETIN'],
+      CRIPPLE: ['KRIPAL'],
+      BEANER: ['BEENER'],
+      GREASER: ['GREEZER'],
+      GRINGO: ['GRYNGO'],
+      DILDO: ['DYLDO'],
+      SODOMY: ['SODOMEE'],
+      ORGASM: ['ORGAZM'],
+      BITCH: ['BITSHO'],
+      CHINK: ['STIINKSII'],
+      KNOB: ['PSINEOBRYR'],
+      POLACK: ['KVOPAALAKH'],
+      NIGGA: ['NYGLE'],
+      JEW: ['JOO', 'JU', 'JUU', 'JOU', 'JOUX'],
+      WHORE: ['HOAR', 'HOOR', 'HORK', 'HAUR', 'HAURTH', 'NAWONGHORN'],
+      WANK: ['SHUANKII'],
+      SPIC: ['SPIK', 'SPYX', 'SPIIXZLUEZ'],
+      COON: ['KOON', 'KUUN', 'SKOUN', 'BEIMYEICHOON'],
+      KIKE: ['KAIK', 'KAIX', 'SKYK', 'KEICHEO'],
+      GOOK: ['GUX', 'NGUX'],
+      MICK: ['MIK', 'MIIX', 'MYKT', 'MICHASFOALK'],
+      KRAUT: ['KROUT', 'KROUCHAUN'],
+      GYP: ['JYPIILMRE', 'GIIPSAX', 'RAUTHJEOPSUN'],
+      PORN: ['PAUNTH', 'POARN', 'KLOPEORNVU'],
+      RAPE: ['DREIPAA', 'STRAIPIZHAA'],
+      JIZZ: ['JYZ', 'GIIZ', 'JIS'],
+    };
+    const passed = Object.entries(said).flatMap(([swear, words]) =>
+      words.filter((w) => !isForbiddenWord(w)).map((w) => `${w} (${swear})`),
+    );
+    expect(passed).toEqual([]);
+  });
+
+  it('allows no syllable that SAM reads as a listed word', () => {
+    // Exhaustive over single syllables, the shape in which a word stands alone.
+    const { onsets, nuclei, codas } = SYLLABLE_STOCK;
+    const escapes: string[] = [];
+    for (const o of onsets)
+      for (const n of nuclei)
+        for (const c of ['', ...codas]) {
+          const word = o + n + c;
+          if (isForbiddenWord(word)) continue;
+          const swear = swearIn(word);
+          if (swear) escapes.push(`${word} (${swear})`);
+        }
+    expect(escapes).toEqual([]);
+  });
+
+  it('fills no bank with a word SAM reads as a listed one', () => {
+    const escapes = new Set<string>();
+    for (let seed = 0; seed < 1500; seed++) {
+      for (const { text } of planPopulate('alien', makeRng(seed)))
+        for (const word of text.split(' ')) {
+          const swear = swearIn(word);
+          if (swear) escapes.add(`${word} (${swear})`);
+        }
+    }
+    expect([...escapes]).toEqual([]);
+  }, 90_000);
+
+  it('builds no line whose words run together into a listed one', () => {
+    // Each word is clean, but the voices leave no gap: TWASH ITO says SHIT.
+    const escapes: string[] = [];
+    for (let seed = 0; seed < 1500; seed++) {
+      for (const { text } of planPopulate('alien', makeRng(seed)))
+        if (isForbiddenWord(text.replace(/ /g, ''))) escapes.push(`seed ${seed}: ${text}`);
+    }
+    expect(escapes.slice(0, 20)).toEqual([]);
+  });
+
+  it('hears a word that starts in one word and ends in the next', () => {
+    for (const line of ['GASTIIN KVAEZ', 'SKOO GNY', 'PSEK PSEK'])
+      expect(isForbiddenWord(line.replace(/ /g, '')), line).toBe(true);
+  });
+
+  it('still lets most of the language through', () => {
+    // A filter this blunt is only free while redraws are: if it ever rejected
+    // most candidates, fills would collapse onto the four fallback words.
+    const { onsets, nuclei, codas } = SYLLABLE_STOCK;
+    const all = onsets.flatMap((o) =>
+      nuclei.flatMap((n) => ['', ...codas].map((c) => isForbiddenWord(o + n + c))),
+    );
+    expect(all.filter(Boolean).length / all.length).toBeLessThan(0.15);
+    for (const word of ['KRAALTH', 'THRAASK', 'VOOSHKA', 'ZRUUN', 'GLAOTH', 'TSEIR'])
+      expect(isForbiddenWord(word), word).toBe(false);
   });
 });
 

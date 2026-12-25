@@ -680,6 +680,9 @@ function range(
  * gain a new cluster one day. Do not read the length of this list as a count of
  * live guards.
  *
+ * Spelling is half the job: `FORBIDDEN_SOUNDS` below catches the same words by how
+ * a voice says them.
+ *
  * The guard test checks the form of these terms, not whether they are live, and
  * the list is not the measure of its own coverage: tests/populate.test.ts scores
  * it against a separately authored inventory, and walks the stock to decide
@@ -830,6 +833,126 @@ export const FORBIDDEN_WORDS: readonly string[] = [
 ];
 
 /**
+ * The same words again, by sound.
+ *
+ * A spelling list cannot do this job alone. It stopped CRAP and passed KRAP,
+ * and every voice in the app says those two identically. Each pattern here is
+ * one word's consonants with the vowel spellings that SAM or eSpeak (which also
+ * reads for Kokoro) was found to run together in that position, plus some
+ * margin, on the same reasoning as above: a false positive costs a redraw.
+ *
+ * Patterns run on `soundForm`, so they never contain X, Z, Q, PH, KH or a hard
+ * C, and never a doubled letter.
+ */
+const FORBIDDEN_SOUNDS: readonly RegExp[] = [
+  // Ethnic and racial.
+  /N[IYE]+G[AEIOUY]*R/, // also NEGRO
+  /N[IY]+G[AUL]/, // the same, without the R
+  /K[OU]+G?[NM]/, // COON, CUNT, CUM
+  /CH[OU]+[NM]/, // the same, where a voice reads the CH hard
+  /KE?A[NM]/, // the same, unstressed
+  /G[AOU]+K/, // GOOK
+  /H[AEIY]+O?B/, // HEEB
+  /Y[IYE]+[DJ]/, // YID
+  /[CS]H[IYE]+A?N[IYE]/, // SHEENY
+  /(?:[CS]H|ST)[IYE]+NK/, // CHINK; SAM turns ST into SCH before an I
+  /P[AE]+KA?[IYE]/, // PAKI
+  /[WU][AO]+[GP]/, // WOG, WOP
+  /D[AE]+[IY]?G[OU]/, // DAGO
+  /SP[IYE]+K/, // SPIC
+  /J[AE]+P/, // JAP
+  /N[IYE]+P/, // NIP
+  /[GJ][IYE]+O?P/, // GYP
+  /B[OU]+N/, // BOONG, BONER
+  /RAED/, // RAGHEAD, as SAM reads it
+  /[CS]HIKS[AO]/, // SHIKSA
+  /DARK[IYE]/, // DARKY
+  /K[AE]+F/, // KAFFIR
+  /M[IYE]+(?:K|CHA)/, // MICK
+  /T[AE]+[IY]G/, // TAIG
+  /T[EY]+IG/, // the same
+  /KR[AO]+U(?:T|CH)/, // KRAUT
+  /RU+S[KC]/, // RUSKI
+  /H[OA]+NK/, // HONKY
+  /SK[UW]+[AO]/, // SQUAW
+  /K[OU]+LA?[IYE]/, // COOLIE
+  /[CS]H[OU]+G/, // CHUG
+  /H[AO]+J/, // HAJI
+  /KL[AE]+N/, // KLAN
+  /P[AO]+L[AO]+K/, // POLACK
+  /B[IE]+A?N[AEIOU]+R/, // BEANER
+  /GR[IE]+A?S[AEIOU]+R/, // GREASER
+  /GR[IY]+NG/, // GRINGO
+  // Ableist.
+  /TA+R?(?:[DJ]|G[EIY])/, // TARD, and the r-less reading of it
+  /SP[AE]+S/, // SPAZ, SPASTIC
+  /M(?:AU|O)+N/, // MONG
+  /M[OA]+R[OA]+N/, // MORON
+  /L[OU]+N[IYE]/, // LOONY
+  /[GJ][IYE]+MP/, // GIMP
+  /SP[EIUY]+RG/, // SPERG
+  /KR[EIY]+T[IYE]+N/, // CRETIN
+  /KR[IY]+P/, // CRIPPLE
+  // Homophobic and transphobic.
+  /F[AE]+G/, // FAG
+  /K[AEIOUY]+(?:K|CH)/, // KIKE, COCK, KOOK
+  /D[AEIY]+(?:K|CH)/, // DICK, DYKE; a CH can be read hard
+  /H[OU]+M[OU]/, // HOMO
+  /TR[AE]+NG?N?[IYE]/, // TRANNY
+  /P[OU]+F/, // POOF
+  // Sexual and scatological.
+  /F[AOU]+K/, // FUCK
+  /[CS]H[IYEA]+(?:T|CH)/, // SHIT
+  /T[IYE]+(?:T|CH)/, // TIT, TITTY; a CH opens on a T
+  /T[WU][AO]+T/, // TWAT
+  /(?:A[EIO]*|OI)RE?P?S/, // ARSE
+  /A+SHO+A?L/, // ASSHOLE
+  /P[IYE]+P?S/, // PISS; SAM drops the P of PS
+  /PR[IYE]+K/, // PRICK
+  /[WU]A+NK/, // WANK
+  /SL[AOU]+T/, // SLUT
+  /H(?:[OU]|AU)+A?R/, // WHORE
+  /H[OU]+K/, // HOOKER
+  /SE+[AIY]?KP?S/, // SEX
+  /R(?:EI|EY|AI|AY|A|E)+P/, // RAPE
+  /PE?[AOU]+R?N/, // PORN, PANSY
+  /(?:A[EIY]*|EI)(?:NG|G)?N(?:[AEOU]+[LS]|LE)/, // ANAL, ANUS
+  /P[EIAY]+N[AEIOUY]+S/, // PENIS
+  /SP[EIUY]+RM/, // SPERM
+  /[GJ][IYE]+S/, // JIZZ
+  /S[EIY]+M[AEIOUY]+N/, // SEMEN
+  /KL[IYE]+(?:T|CH)/, // CLIT
+  /P[UO]+(?:P?S)+[IYE]/, // PUSSY
+  /M[IYE]+N[GJ]/, // MINGE
+  /F[AE]+NG?N?[IYE]/, // FANNY
+  /(?:[CS]H|TI)[AE]+G/, // SHAG
+  /P[IYE]+MP/, // PIMP
+  /B[OAU]+L[AIOU]+K/, // BOLLOCK
+  /B[IYE]+T?[CS]H/, // BITCH
+  /B[AE]+ST[AEIOU]+R/, // BASTARD
+  /B[UO]+G/, // BUGGER
+  /B[OU]+B/, // BOOB
+  /T[EIUY]+R(?:[DJ]|G[EIY])/, // TURD
+  /KR[AE]+P/, // CRAP
+  /F[AO]+R?(?:T|CH)/, // FART, and the r-less reading of it
+  /M[UO]+F/, // MUFF
+  /T[OA]+S[AEU]+R/, // TOSSER
+  /P[EIY]+D[OU]/, // PEDO
+  /G[AU]+SH/, // GASH
+  /NE?[AO]+B/, // KNOB
+  /CHO+A?D/, // CHODE
+  /SKR[OU]+T/, // SCROTUM
+  /D[IY]+LD/, // DILDO
+  /SOD[AOU]+M/, // SODOMY
+  /ORGA+S/, // ORGASM
+  // Hate movements.
+  /N[AO]+R?T?S[IYE]/, // NAZI
+  /H[IYE]+TL/, // HITLER
+  /J[IYE]+H?A+D/, // JIHAD
+  /S[AO]+G/, // ZOG
+];
+
+/**
  * Hand-checked words for the case, astronomically unlikely but not impossible,
  * that the retry budget runs out. Never assembled, so nothing the syllable
  * stock does can make one of these unsafe.
@@ -842,16 +965,42 @@ function collapseRuns(word: string): string {
 }
 
 /**
- * Is this word one the board must not say?
+ * A word that every voice says as JEW. Not a slur, but not a thing for a random
+ * board to say on its own. Only the bare word: as a syllable it is harmless.
+ */
+const BARE_JEW = /^J(?:OO|U+|OU)X?$/;
+
+/**
+ * A word with its silent spelling choices removed: one letter for each sound
+ * the voices cannot tell apart, so a pattern needs writing only once. `CH` is
+ * the one C that keeps its letter.
+ */
+function soundForm(word: string): string {
+  return collapseRuns(
+    word
+      .replace(/[KG]H/g, (m) => m[0])
+      .replace(/PH/g, 'F')
+      .replace(/C(?!H)|Q/g, 'K')
+      .replace(/X/g, 'KS')
+      .replace(/Z/g, 'S'),
+  );
+}
+
+/**
+ * Is this word one the board must not say, by its spelling or by its sound?
  *
- * Matched as a substring, against the collapsed form, so all three shapes are
- * caught at once: the bare word, the vowel-doubled spelling the long nuclei
+ * Spelling is matched as a substring, against the collapsed form, so all three
+ * shapes are caught at once: the bare word, the vowel-doubled spelling the long nuclei
  * make constructible (`SHIIT`), and the term buried inside a longer assembly
  * (`KRAASHITHRO`).
  */
 export function isForbiddenWord(word: string): boolean {
+  if (BARE_JEW.test(word)) return true;
   const flat = collapseRuns(word);
-  return FORBIDDEN_WORDS.some((term) => flat.includes(term));
+  if (FORBIDDEN_WORDS.some((term) => flat.includes(term))) return true;
+  // SAM can sound the H of a KH or GH that eSpeak drops, so both are tried.
+  const sounds = [soundForm(word), soundForm(word.replace(/[KG]H/g, 'H'))];
+  return FORBIDDEN_SOUNDS.some((pattern) => sounds.some((sound) => pattern.test(sound)));
 }
 
 /** Shortest word worth speaking. A bare letter is not a word. */
@@ -923,7 +1072,7 @@ function assembleWord(rng: Rng, count: number): string {
 /**
  * One invented word, drawn until it is both long enough and safe to say.
  *
- * Rejection is cheap (a few draws in a thousand) and the retry keeps the
+ * Rejection is cheap (about one draw in fourteen) and the retry keeps the
  * distribution of everything else untouched, which a straight substitution
  * would not.
  */
@@ -1040,8 +1189,25 @@ export function makeLexicon(rng: Rng): AlienLexicon {
   };
 }
 
-/** One utterance in the fill's language. */
+/** Draws allowed before a line settles for its first word alone. */
+const LINE_TRIES = 24;
+
+/**
+ * One utterance in the fill's language, redrawn if its words run together into
+ * something forbidden: a voice leaves no gap between them, so two clean words
+ * can still say a third.
+ */
 function alienLine(rng: Rng, lex: AlienLexicon): string {
+  let line = '';
+  for (let tries = 0; tries < LINE_TRIES; tries++) {
+    line = assembleLine(rng, lex);
+    if (!isForbiddenWord(line.replace(/ /g, ''))) return line;
+  }
+  return line.split(' ')[0];
+}
+
+/** One candidate utterance: up to three content words, some with a particle. */
+function assembleLine(rng: Rng, lex: AlienLexicon): string {
   const words: string[] = [];
   const slots = rng.int(1, 3);
   for (let i = 0; i < slots; i++) {
