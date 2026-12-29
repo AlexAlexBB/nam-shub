@@ -29,6 +29,7 @@ import {
   listLocal,
   loadLocal,
   saveLocal,
+  storedLocal,
 } from '../board/storage';
 import type { Rng } from '../util/rng';
 import type { TriggerEvent } from '../transport/Scheduler';
@@ -652,6 +653,10 @@ export function createBoardActions(deps: ActionDeps): BoardActions {
 
     listBoards() {
       return listLocal();
+    },
+
+    storedBoard(name) {
+      return storedLocal(name);
     },
 
     /**

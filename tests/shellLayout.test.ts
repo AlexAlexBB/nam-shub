@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * The coexist layout, checked against the stylesheets.
  *

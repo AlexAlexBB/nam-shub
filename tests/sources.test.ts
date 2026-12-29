@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect, beforeEach } from 'vitest';
 import { Transport } from '../src/transport/Transport';
 import { FLAM_S, LoopManager } from '../src/transport/loops';

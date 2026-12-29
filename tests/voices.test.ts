@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * VoiceManager: per-pad gains, per-trigger voices, choke modes.
  *

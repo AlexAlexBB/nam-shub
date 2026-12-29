@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * `GlitchEngine.render(..., seed?)` accepts an explicit seed that replaces the
  * reseed-from-text / rolling-seed selection, so a pattern step can be

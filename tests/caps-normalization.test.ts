@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Cover for all-caps tokens being read as initialisms ("IT" as "I" "T").
  *

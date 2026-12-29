@@ -71,7 +71,8 @@ that executes on whoever hears it.
   short starter groove over four pads of the bank on screen.
 - **Boards** autosave. Named boards save, load and delete, NEW BOARD starts a
   blank one, a whole board fits in a compressed `#rb1:` URL, and JSON imports
-  and exports.
+  and exports. Opening someone's link, or changing the board in a second tab,
+  first puts the board that was there on the named list.
 - **Installable PWA.** The app shell, SAM and meSpeak are precached, so it
   opens and plays offline after one visit. INSTALL at the top of the •••
   menu adds it to a desktop or home screen where the browser allows it; on an
@@ -159,6 +160,7 @@ Requires Node 20.19+ or 22.12+.
 ```bash
 npm install
 npm run dev                 # Vite dev server
+npm run check               # everything that has to pass, about two minutes
 npm test                    # Vitest, single run
 npm run test:watch          # Vitest, watch mode
 npm run lint                # ESLint

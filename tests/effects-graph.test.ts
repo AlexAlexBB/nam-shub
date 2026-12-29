@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Graph wiring tests for the effects rack.
  *

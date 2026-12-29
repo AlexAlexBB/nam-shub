@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Pins the one behaviour that lets `DEFAULT_PARAMS` ship without a `variant`.
  *

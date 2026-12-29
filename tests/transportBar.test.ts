@@ -23,6 +23,7 @@ beforeEach(() => {
     saveBoard: vi.fn(),
     loadBoard: vi.fn(),
     listBoards: () => [],
+    storedBoard: () => null,
     shareUrl: vi.fn(),
     exportBoard: vi.fn(),
     importBoard: vi.fn(),

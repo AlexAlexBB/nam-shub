@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect } from 'vitest';
 import SamJs from 'sam-js';
 import {
@@ -41,6 +42,9 @@ import {
 import { BANK_SIZE, PAD_COUNT, defaultBoardState } from '../src/state';
 import { VOICE_PRESETS, presetById } from '../src/ui/voicePresets';
 import { makeRng } from '../src/util/rng';
+
+/** The long ones. scripts/check.sh --fast leaves them out while nothing they test has changed. */
+const sweep = it.skipIf(process.env.SKIP_SWEEPS === '1');
 
 const MODES: PopulateMode[] = [
   'scifi',
@@ -379,7 +383,7 @@ describe('gibberish generator', () => {
     expect(words.filter((w) => /AI|OU|EA|IO|UE/.test(w)).length).toBeGreaterThan(20);
   });
 
-  it('never assembles a word on the denylist, however many seeds are swept', () => {
+  sweep('never assembles a word on the denylist, however many seeds are swept', () => {
     // The syllable stock spells with 25 letters, so given enough draws it makes
     // real English — and ALIEN is the one mode whose text nobody reads before
     // the board says it out loud. Swept wide because the hit rate is low and
@@ -393,7 +397,7 @@ describe('gibberish generator', () => {
     expect(bad.slice(0, 20)).toEqual([]);
   });
 
-  it('never assembles a bare one-letter word', () => {
+  sweep('never assembles a bare one-letter word', () => {
     // A `Y` onset welded against a `Y` nucleus collapses to a lone "Y", which
     // is not a word in any language the board is pretending to speak.
     const runts: string[] = [];
@@ -933,7 +937,7 @@ describe('denylist coverage', () => {
     }
   });
 
-  it('sweeps generated fills against the independent list', () => {
+  sweep('sweeps generated fills against the independent list', () => {
     // The empirical backstop to the deterministic test above: real draws, real
     // plans, scored without touching the production list or its matcher.
     const escapes: string[] = [];
@@ -1042,7 +1046,7 @@ describe('denylist by ear', () => {
     expect(passed).toEqual([]);
   });
 
-  it('allows no syllable that SAM reads as a listed word', () => {
+  sweep('allows no syllable that SAM reads as a listed word', () => {
     // Exhaustive over single syllables, the shape in which a word stands alone.
     const { onsets, nuclei, codas } = SYLLABLE_STOCK;
     const escapes: string[] = [];
@@ -1057,19 +1061,23 @@ describe('denylist by ear', () => {
     expect(escapes).toEqual([]);
   });
 
-  it('fills no bank with a word SAM reads as a listed one', () => {
-    const escapes = new Set<string>();
-    for (let seed = 0; seed < 1500; seed++) {
-      for (const { text } of planPopulate('alien', makeRng(seed)))
-        for (const word of text.split(' ')) {
-          const swear = swearIn(word);
-          if (swear) escapes.add(`${word} (${swear})`);
-        }
-    }
-    expect([...escapes]).toEqual([]);
-  }, 90_000);
+  sweep(
+    'fills no bank with a word SAM reads as a listed one',
+    () => {
+      const escapes = new Set<string>();
+      for (let seed = 0; seed < 1500; seed++) {
+        for (const { text } of planPopulate('alien', makeRng(seed)))
+          for (const word of text.split(' ')) {
+            const swear = swearIn(word);
+            if (swear) escapes.add(`${word} (${swear})`);
+          }
+      }
+      expect([...escapes]).toEqual([]);
+    },
+    90_000,
+  );
 
-  it('builds no line whose words run together into a listed one', () => {
+  sweep('builds no line whose words run together into a listed one', () => {
     // Each word is clean, but the voices leave no gap: TWASH ITO says SHIT.
     const escapes: string[] = [];
     for (let seed = 0; seed < 1500; seed++) {
@@ -1261,7 +1269,7 @@ describe('alien as a language', () => {
     expect(overlaps).toEqual([]);
   });
 
-  it('builds every word through the guarded generator', () => {
+  sweep('builds every word through the guarded generator', () => {
     // The lexicon changes which words are SPOKEN, never how one may be built —
     // so the denylist, the length cap and the pileup rule still hold over
     // everything a fill can say.
@@ -1274,7 +1282,7 @@ describe('alien as a language', () => {
     }
   });
 
-  it('keeps every line inside a pad face', () => {
+  sweep('keeps every line inside a pad face', () => {
     for (let seed = 0; seed < 1500; seed++) {
       for (const { text } of planPopulate('alien', makeRng(seed))) {
         expect(text.length, text).toBeLessThanOrEqual(64);

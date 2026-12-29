@@ -36,6 +36,8 @@ export interface TransportActions {
   saveBoard(name: string): void;
   loadBoard(name: string): void;
   listBoards(): string[];
+  /** The text stored under a name, or null. */
+  storedBoard(name: string): string | null;
   /** Remove a saved board. Never touches the board that is loaded. */
   deleteBoard(name: string): void;
   /** Replace the current board with a blank one. */
@@ -182,8 +184,8 @@ export class TransportBar {
   private saveTarget = '';
   /** The board on screen when SAVE was armed: the yes covers that one only. */
   private saveArmedFor: Board | null = null;
-  /** The board last saved or loaded here, and the name it is stored under. */
-  private stored: { board: Board; name: string } | null = null;
+  /** The board last saved or loaded here, the name it is stored under, and what was put there. */
+  private stored: { board: Board; name: string; text: string | null } | null = null;
   private boardTimer = 0;
   private deleteTarget = '';
 
@@ -844,7 +846,11 @@ export class TransportBar {
         // A refused load leaves the old board up, and it keeps its own entry.
         if (this.store.state.board === before) return;
         this.disarmBoard();
-        this.stored = { board: this.store.state.board, name };
+        this.stored = {
+          board: this.store.state.board,
+          name,
+          text: this.actions.storedBoard(name),
+        };
         // The next SAVE goes back where this came from, and says so.
         this.saveName.value = name;
       },
@@ -953,6 +959,7 @@ export class TransportBar {
    * was last saved to or loaded from. Any other name that is already taken
    * holds a different board, which the write would destroy, so that asks first.
    * Unnamed boards are all UNTITLED, which makes it easy to do by accident.
+   * So does its own entry, once another tab has stored something else there.
    */
   private pressSave(): void {
     const board = this.store.state.board;
@@ -966,7 +973,7 @@ export class TransportBar {
     const name = confirmed
       ? this.saveTarget
       : this.saveName.value.trim() || (from ?? board.name.trim());
-    const own = from === name;
+    const own = from === name && this.actions.storedBoard(name) === this.stored?.text;
     if (!confirmed && !own && this.actions.listBoards().includes(name)) {
       this.saveTarget = name;
       this.saveArmedFor = board;
@@ -978,7 +985,9 @@ export class TransportBar {
     this.disarmBoard();
     this.actions.saveBoard(name);
     // Only once it is really there: storage can refuse the write.
-    if (this.actions.listBoards().includes(name)) this.stored = { board, name };
+    if (this.actions.listBoards().includes(name)) {
+      this.stored = { board, name, text: this.actions.storedBoard(name) };
+    }
     // So the board just saved can be loaded or deleted without closing the
     // menu first. The picker keeps its place; see `populateBoards`.
     this.populateBoards();

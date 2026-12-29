@@ -16,12 +16,13 @@ import { EffectsRack } from '../audio/EffectsRack';
 import { GlitchEngine } from '../glitch/GlitchEngine';
 
 import { makeRng } from '../util/rng';
-import { saveAutosave, startAutosave } from '../board/storage';
+import { keepOwnBoard, saveAutosave, shelfDamaged, startAutosave } from '../board/storage';
 
 import { createBoardActions } from './actions';
 import { watchAudioContext } from './contextState';
 import { createEngineRegistry, createRender } from './engines';
 import { createFire } from './fire';
+import { commitTypingOnLeave } from './typing';
 import { createPrerenderer } from './prerender';
 import { startFrameLoop } from './frame';
 import type { Notify } from './notifier';
@@ -92,28 +93,49 @@ export async function boot(
   if (typeof matchMedia === 'function' && matchMedia('(max-width: 760px)').matches) {
     store.state.session.seqDrawerOpen = false;
   }
-  // Once per session: the write is retried on every edit, and a quota that is
-  // full stays full, so repeating this would be a permanent banner.
-  let autosaveWarned = false;
-  startAutosave(store, undefined, () => {
-    if (autosaveWarned) return;
-    autosaveWarned = true;
-    notify('AUTOSAVE UNAVAILABLE — SAVE OR EXPORT TO KEEP THIS BOARD');
-  });
+  // Asked before a copy goes on the shelf, which puts a damaged one aside.
+  const damaged = shelfDamaged();
+  let ownBoard: ReturnType<typeof keepOwnBoard> = { safe: true, name: null };
   if (source === 'share') {
-    // Order matters: the hash is the only copy of a shared board until the slot
-    // has one, so it is written first and cleared second. Clearing first left a
-    // window where a reload lost the board outright.
+    // Order matters twice. The visitor's own board is copied to the shelf before
+    // the shared one takes its slot, and the hash is the only copy of a shared
+    // board until the slot has one, so it is written first and cleared second.
     //
-    // It is also only cleared if that write was actually taken. Storage refuses
-    // on quota and in some privacy modes, and clearing the hash on top of a
-    // refusal destroys the last copy there is, so on failure the link stays in
-    // the address bar, where a reload can still recover it.
-    if (saveAutosave(board)) {
+    // The hash is also only cleared if that write was actually taken. Storage
+    // refuses on quota and in some privacy modes, and clearing the hash on top
+    // of a refusal destroys the last copy there is, so on failure the link stays
+    // in the address bar, where a reload can still recover it.
+    ownBoard = keepOwnBoard(board);
+    if (!ownBoard.safe) {
+      notify(
+        'NO ROOM TO KEEP YOUR OWN BOARD — NOTHING WILL BE AUTOSAVED UNTIL YOU RELOAD WITHOUT THE LINK',
+      );
+    } else if (saveAutosave(board)) {
       history.replaceState(null, '', `${location.pathname}${location.search}`);
     } else {
       notify('NOWHERE TO SAVE THIS SHARED BOARD — KEEPING THE LINK IN THE ADDRESS BAR');
     }
+  }
+  commitTypingOnLeave();
+  // Without a copy of the visitor's own board, the slot holds the only one, so
+  // nothing may write there for the rest of this visit.
+  if (ownBoard.safe) {
+    // Once per session: the write is retried on every edit, and a quota that is
+    // full stays full, so repeating this would be a permanent banner.
+    let autosaveWarned = false;
+    startAutosave(
+      store,
+      undefined,
+      () => {
+        if (autosaveWarned) return;
+        autosaveWarned = true;
+        notify('AUTOSAVE UNAVAILABLE — SAVE OR EXPORT TO KEEP THIS BOARD');
+      },
+      (name) => notify(`ANOTHER TAB IS IN USE — THIS TAB'S BOARD IS NOW KEPT AS "${name}"`),
+    );
+  }
+  if (damaged) {
+    notify('SOME SAVED BOARDS CANNOT BE READ — THEIR DATA IS KEPT IN THIS BROWSER');
   }
 
   // Waited for, but never depended on. `unlock()` awaits `ctx.resume()`, which
@@ -324,7 +346,14 @@ export async function boot(
   // Also kicks off the neural model when a pad wants it (see `warmKokoro`).
   prerenderBoard();
 
-  if (source === 'share') notify('SHARED BOARD LOADED — SAVE IT TO KEEP IT', 'info');
+  if (source === 'share' && ownBoard.safe) {
+    notify(
+      ownBoard.name === null
+        ? 'SHARED BOARD LOADED — SAVE IT TO KEEP IT'
+        : `SHARED BOARD LOADED — YOUR OWN IS KEPT AS "${ownBoard.name}"`,
+      'info',
+    );
+  }
   if (shareFailed) notify('SHARE LINK UNREADABLE — LOADED YOUR OWN BOARD INSTEAD');
   reflectContextState();
   // The grid is up and playable either way; it just has nothing to play through

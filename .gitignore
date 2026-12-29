@@ -5,3 +5,5 @@ dev-dist/
 .DS_Store
 .wrangler/
 *.log
+.claude/worktrees/
+.claude/settings.local.json

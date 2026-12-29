@@ -250,6 +250,9 @@ export default defineConfig({
     // Importing the whole app under jsdom can take several seconds when every
     // suite's worker starts at once.
     testTimeout: 20_000,
+    // Reset with the rest of the app when a test reloads the page. One copy kept
+    // across pages has been seen to corrupt its memory and loop forever.
+    server: { deps: { inline: ['mespeak'] } },
   },
   plugins: [
     ortRuntime(),

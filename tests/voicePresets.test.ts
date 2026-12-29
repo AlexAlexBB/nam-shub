@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect } from 'vitest';
 import { VOICE_PRESETS, presetById } from '../src/ui/voicePresets';
 import { DEFAULT_PARAMS, defaultGlitch, defaultGranular } from '../src/state';

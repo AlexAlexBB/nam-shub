@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * The sources COMPOSED — loops, word rhythm and the sequencer feeding one
  * scheduler and one trigger funnel, wired exactly as `boot()` wires them.
