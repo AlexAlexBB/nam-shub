@@ -182,8 +182,8 @@ export class TransportBar {
   private boardArmed: BoardConfirm | null = null;
   /** The stored name an armed SAVE will replace. */
   private saveTarget = '';
-  /** The board on screen when SAVE was armed: the yes covers that one only. */
-  private saveArmedFor: Board | null = null;
+  /** The board on screen. What any armed confirm would replace is this one only. */
+  private shownBoard: Board | null = null;
   /** The board last saved or loaded here, the name it is stored under, and what was put there. */
   private stored: { board: Board; name: string; text: string | null } | null = null;
   private boardTimer = 0;
@@ -963,9 +963,6 @@ export class TransportBar {
    */
   private pressSave(): void {
     const board = this.store.state.board;
-    // Blur is not enough to stand SAVE down when the board is swapped: Safari
-    // and Firefox on macOS never focused it, and an import lands on its own time.
-    if (this.boardArmed === 'save' && this.saveArmedFor !== board) this.disarmBoard();
     const confirmed = this.boardArmed === 'save';
     // The name inside a board is not the one it is stored under, so a blank
     // field means the entry this board came from, if it has one.
@@ -976,7 +973,6 @@ export class TransportBar {
     const own = from === name && this.actions.storedBoard(name) === this.stored?.text;
     if (!confirmed && !own && this.actions.listBoards().includes(name)) {
       this.saveTarget = name;
-      this.saveArmedFor = board;
       // SURE? has to say about what, and the field is where the eye already is.
       this.saveName.value = name;
       this.arm('save');
@@ -1110,6 +1106,16 @@ export class TransportBar {
 
   private sync(): void {
     const { board, session } = this.store.state;
+
+    // A SURE? was about the board that has just been swapped out. Blur is not
+    // enough to stand it down: Safari and Firefox on macOS never focused the
+    // button, and an import lands on its own time.
+    if (this.shownBoard !== null && this.shownBoard !== board) {
+      this.disarmRandomize();
+      this.disarmPopulate();
+      this.disarmBoard();
+    }
+    this.shownBoard = board;
 
     this.root.classList.toggle('tb--reduce-motion', session.reduceMotion);
 

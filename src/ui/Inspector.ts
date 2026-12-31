@@ -125,9 +125,13 @@ function rhythmIntervalLabel(beats: number): string {
   return `${beats} BEAT${beats === 1 ? '' : 'S'}`;
 }
 
-/** True while focus sits inside `el`, the signal to leave it alone. */
+/**
+ * True while focus sits inside `el`, the signal to leave it alone. A checkbox does not count: nobody
+ * types into one, and left alone LOOP would go on showing off after Shift+2 had turned it on.
+ */
 function holdsFocus(el: HTMLElement): boolean {
   const active = el.ownerDocument.activeElement;
+  if (active instanceof HTMLInputElement && active.type === 'checkbox') return false;
   return !!active && active !== el.ownerDocument.body && el.contains(active);
 }
 
@@ -183,6 +187,23 @@ export class Inspector {
   private sheetIntroduced = false;
   private sheetBtn: HTMLButtonElement | null = null;
 
+  /** The width at which shell.css turns the rail into the sheet. Null without `matchMedia`. */
+  private readonly narrowQuery =
+    typeof matchMedia === 'function' ? matchMedia('(max-width: 760px)') : null;
+  /**
+   * Narrowing the window around a field in use opens the sheet. Folded, the
+   * stylesheet hides that field, the focus drops to the page, and the rest of
+   * the word being typed plays pads.
+   */
+  private onNarrow = (): void => {
+    if (!this.narrowQuery?.matches || this.sheetOpen) return;
+    const active = this.el.ownerDocument.activeElement;
+    if (!this.el.contains(active) || active?.closest('.insp__head')) return;
+    this.sheetOpen = true;
+    this.sheetIntroduced = true;
+    this.applySheet();
+  };
+
   /** When a pointer last went down anywhere (see `POINTER_SELECT_MS`). */
   private lastPointerAt = Number.NEGATIVE_INFINITY;
   private onPointerDown = (): void => {
@@ -198,6 +219,7 @@ export class Inspector {
     // phone; on a desktop rail there is nothing to open or dismiss.
     this.sheet = el.closest('.app__inspector');
     document.addEventListener('pointerdown', this.onPointerDown, true);
+    this.narrowQuery?.addEventListener('change', this.onNarrow);
     this.build();
     this.unsubscribe = this.store.subscribe(() => this.sync());
   }
@@ -205,6 +227,7 @@ export class Inspector {
   destroy(): void {
     this.unsubscribe();
     document.removeEventListener('pointerdown', this.onPointerDown, true);
+    this.narrowQuery?.removeEventListener('change', this.onNarrow);
     this.disarmClear();
   }
 
@@ -299,6 +322,8 @@ export class Inspector {
     this.builtFor = this.store.state.session.selectedPadId;
     this.builtBoard = this.store.state.board;
     const pad = this.pad();
+    // Read before the old controls go: removing them drops the focus to the page.
+    const hadFocus = this.el.contains(this.el.ownerDocument.activeElement);
     this.el.replaceChildren(pad ? this.buildEditor(pad) : buildEmpty());
     if (pad) this.refresh();
 
@@ -323,6 +348,10 @@ export class Inspector {
     this.applySheet();
 
     if (typeHere) this.focusText();
+    // The pad's name, never the same button again: a button would keep Space,
+    // which the player means for the sequencer, and Space twice on CLEAR erases.
+    else if (hadFocus && selectionMoved)
+      this.el.querySelector<HTMLElement>('.insp__id')?.focus({ preventScroll: true });
   }
 
   /** Its own method so the `= null` above does not narrow the field away. */
@@ -370,6 +399,8 @@ export class Inspector {
 
     const id = document.createElement('h2');
     id.className = 'insp__id';
+    // Out of the tab order, but able to take the focus (see `build`).
+    id.tabIndex = -1;
     id.textContent = `PAD ${padLabel(pad.id)}`;
 
     // Only ever visible in the phone layout, where this panel is a sheet over

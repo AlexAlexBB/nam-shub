@@ -3,25 +3,16 @@
  * formant synth that adds variety (Klatt voices, croak, whisper, m/f variants)
  * on top of the SAM baseline.
  *
- * The meSpeak API used here (checked against mespeak 2.0.2):
- *   - `meSpeak.loadConfig(objOrUrl)` loads synchronously when passed an object
- *     (the URL branch needs XMLHttpRequest, which is avoided by importing the
- *     JSON).
- *   - `meSpeak.loadVoice(objOrUrl, cb)` likewise loads synchronously from an
- *     object; `cb(success, voice_id)` fires immediately.
- *   - `meSpeak.speak(text, opts)` with a truthy `rawdata` returns audio instead
- *     of playing it. `rawdata:'buffer'` returns a Node.js `Buffer` and `'array'`
- *     returns a byte array, neither of which suits the browser. The default
- *     branch (any truthy value that is not a recognised format string, e.g.
- *     `rawdata:true`) returns a plain ArrayBuffer holding an 8-bit-PCM WAV,
- *     which is what this adapter uses.
+ * It runs in a worker (./mespeakWorker) that is replaced every so often, because
+ * meSpeak 2.0.2 wears out. Its `free` does nothing, each utterance takes about
+ * 645 KB whatever its length, and it has 50 MB: the 80th call finds none left,
+ * spins for up to half a minute and fails, and so does every call after it. Its
+ * own code for starting afresh is never reached. A worker also keeps the page
+ * moving while it speaks, which can take a good part of a second.
  *
- * Assets: the config and en voice ship as JSON inside the package. With
- * `resolveJsonModule` on they are imported as objects and handed to loadConfig
- * and loadVoice directly, so there is no network or XHR and it works offline and
- * under Vite bundling.
- *   - config: 'mespeak/src/mespeak_config.json'
- *   - voice:  'mespeak/voices/en/en.json'
+ * `speak(text, { rawdata: true, ... })` returns a plain ArrayBuffer holding an
+ * 8-bit-PCM WAV instead of playing it. The config and the English voice ship as
+ * JSON inside the package and are bundled, so this works offline.
  *
  * Param mapping (VoiceParams use 0..255 SAM-style ranges):
  *   pitch 0..255  ->  meSpeak pitch 0..100   (round(pitch / 255 * 100); meSpeak
@@ -39,30 +30,19 @@ import type { TTSEngine, Utterance, SynthResult, EngineCapabilities } from './ty
 import { stripWavHeader } from '../util/wav';
 import { writeChannel } from '../util/audio';
 import { normalizeForEspeak } from './normalize';
+import type { Answer, Ask, MeSpeakOptions } from './mespeakWorker';
+import workerUrl from './mespeakWorker?worker&url';
 
-// meSpeak ships no type declarations and resolves to an untyped JS module, which
-// cannot be augmented with `declare module`. The dynamic import is instead typed
-// at the call site by casting the module record to this narrow surface, which
-// keeps the boundary type-safe without an ambient .d.ts.
-interface MeSpeakSpeakOptions {
-  rawdata?: boolean | 'array' | 'base64' | 'buffer' | 'mime';
-  variant?: string;
-  pitch?: number;
-  speed?: number;
-  amplitude?: number;
-  wordgap?: number;
-  voice?: string;
+/** One running copy of meSpeak. */
+export interface Speaker {
+  speak(text: string, opts: MeSpeakOptions): Promise<ArrayBuffer | null>;
+  close(): void;
 }
-interface MeSpeak {
-  loadConfig(config: object): void;
-  loadVoice(voice: object, cb?: (success: boolean, id: string) => void): void;
-  speak(text: string, opts: MeSpeakSpeakOptions): ArrayBuffer | null;
-  isConfigLoaded(): boolean;
-  isVoiceLoaded(voice: string): boolean;
-}
-interface VoiceModule {
-  voice_id: string;
-}
+
+/** Utterances asked of one worker before it is replaced. The 80th would fail. */
+const UTTERANCES_PER_WORKER = 60;
+/** Far longer than the longest text takes, so only a stuck worker reaches it. */
+const NO_ANSWER_MS = 60_000;
 
 const DEFAULT_VARIANT = 'klatt';
 
@@ -88,71 +68,69 @@ export class MespeakEngine implements TTSEngine {
   };
   ready = false;
 
-  private meSpeak: MeSpeak | null = null;
-  private loadPromise: Promise<void> | null = null;
+  private speaker: Promise<Speaker> | null = null;
+  /** Utterances asked of the current speaker. */
+  private asked = 0;
+  /** Settles when the utterance before has, so that they go one at a time. */
+  private turn: Promise<unknown> = Promise.resolve();
 
-  constructor(private ctx: AudioContext) {}
+  constructor(
+    private ctx: AudioContext,
+    private connect: () => Promise<Speaker> = openWorker,
+  ) {}
 
-  /** Resolves once config and en voice are loaded; throws on failure. Safe to call repeatedly. */
-  load(): Promise<void> {
-    if (this.ready) return Promise.resolve();
-    if (this.loadPromise) return this.loadPromise;
+  /** Resolves once meSpeak can speak; throws on failure. Safe to call repeatedly. */
+  async load(): Promise<void> {
+    await this.current();
+    this.ready = true;
+  }
 
-    this.loadPromise = (async () => {
-      // Dynamic imports so meSpeak and its JSON assets are code-split into a
-      // lazy chunk that only loads when this engine is selected.
-      const [meSpeakMod, configMod, voiceMod] = await Promise.all([
-        // `mespeak` is an untyped JS module; the @ts-expect-error keeps the
-        // implicit any contained to this one line.
-        // @ts-expect-error - mespeak ships no type declarations
-        import('mespeak') as Promise<{ default?: MeSpeak } & MeSpeak>,
-        import('mespeak/src/mespeak_config.json'),
-        import('mespeak/voices/en/en.json'),
-      ]);
-
-      const meSpeak = (meSpeakMod.default ?? meSpeakMod) as MeSpeak;
-      const config = (configMod as { default?: object }).default ?? configMod;
-      const voice = ((voiceMod as { default?: VoiceModule }).default ?? voiceMod) as VoiceModule;
-      const voiceId = voice.voice_id; // "en/en"
-
-      // meSpeak is a module-level singleton: loading config or voice writes into
-      // an emscripten virtual FS that throws "Can't overwrite object" on a second
-      // load. The isLoaded checks make repeated instances safe.
-      if (!meSpeak.isConfigLoaded()) meSpeak.loadConfig(config as object);
-
-      if (!meSpeak.isVoiceLoaded(voiceId)) {
-        // meSpeak 2.0.2's loadVoice(object) always calls back with success=false,
-        // even on success (it only sets success=true for the URL path), so the
-        // callback flag is ignored and isVoiceLoaded() is checked instead.
-        meSpeak.loadVoice(voice as unknown as object);
-      }
-
-      if (!meSpeak.isConfigLoaded()) throw new Error('meSpeak: config not loaded');
-      if (!meSpeak.isVoiceLoaded(voiceId)) throw new Error('meSpeak: en voice failed to load');
-
-      this.meSpeak = meSpeak;
-      this.ready = true;
-    })();
-
-    // On failure, clear the cached promise so a later attempt can retry.
-    this.loadPromise.catch(() => {
-      this.loadPromise = null;
+  /** The speaker in use, started if there is none. A failed start is forgotten, so that it can be retried. */
+  private current(): Promise<Speaker> {
+    if (this.speaker) return this.speaker;
+    const starting = this.connect();
+    this.speaker = starting;
+    this.asked = 0;
+    starting.catch(() => {
+      if (this.speaker === starting) this.speaker = null;
     });
+    return starting;
+  }
 
-    return this.loadPromise;
+  /** Close the speaker in use and start another, ready for the next utterance. */
+  private replace(old: Speaker): void {
+    old.close();
+    this.speaker = null;
+    void this.current();
+  }
+
+  private say(text: string, opts: MeSpeakOptions): Promise<ArrayBuffer | null> {
+    const said = this.turn.then(async () => {
+      const speaker = await this.current();
+      this.asked++;
+      try {
+        const wav = await within(NO_ANSWER_MS, speaker.speak(text, opts));
+        if (this.asked >= UTTERANCES_PER_WORKER) this.replace(speaker);
+        return wav;
+      } catch (err) {
+        // Whatever went wrong may have left it unusable.
+        this.replace(speaker);
+        throw err;
+      }
+    });
+    this.turn = said.catch(() => {});
+    return said;
   }
 
   async synthesize(u: Utterance): Promise<SynthResult> {
-    if (!this.meSpeak || !this.ready) {
+    if (!this.ready) {
       throw new Error('MespeakEngine.synthesize called before load()');
     }
 
     const variant = u.params.variant ?? DEFAULT_VARIANT;
     // Lowercased so eSpeak reads all-caps words instead of spelling the common
     // initialisms among them out letter by letter. See ./normalize.
-    // `rawdata: true` gives a plain ArrayBuffer (8-bit PCM WAV), which is
-    // browser-safe.
-    const raw = this.meSpeak.speak(normalizeForEspeak(u.text), {
+    const raw = await this.say(normalizeForEspeak(u.text), {
       rawdata: true,
       variant,
       pitch: mapPitch(u.params.pitch),
@@ -180,4 +158,62 @@ export class MespeakEngine implements TTSEngine {
     writeChannel(buf, 0, decoded.pcm);
     return { buffer: buf };
   }
+}
+
+/** `answer`, or a rejection if it takes longer than `ms`. */
+function within<T>(ms: number, answer: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('meSpeak: no answer')), ms);
+  });
+  return Promise.race([answer, late]).finally(() => clearTimeout(timer));
+}
+
+/** Where to start workers from, once the script has been fetched. */
+let script: Promise<string> | null = null;
+
+/**
+ * The worker's script, fetched once and kept as a blob. Later workers start from
+ * the copy, because by then the file may be gone from the site: a new release
+ * names it differently and the service worker drops the old one. The dev server
+ * serves separate modules, which only load from their own addresses.
+ */
+function workerScript(): Promise<string> {
+  if (import.meta.env.DEV) return Promise.resolve(workerUrl);
+  script ??= fetch(workerUrl).then(async (res) => {
+    if (!res.ok) throw new Error(`meSpeak: HTTP ${res.status}`);
+    return URL.createObjectURL(new Blob([await res.text()], { type: 'text/javascript' }));
+  });
+  script.catch(() => {
+    script = null;
+  });
+  return script;
+}
+
+async function openWorker(): Promise<Speaker> {
+  const worker = new Worker(await workerScript(), {
+    type: import.meta.env.DEV ? 'module' : 'classic',
+  });
+  /** The worker's next message. Only one is ever awaited at a time. */
+  const answer = (): Promise<Answer> =>
+    new Promise((resolve, reject) => {
+      worker.onmessage = (event: MessageEvent<Answer>) => resolve(event.data);
+      worker.onerror = (event) => reject(new Error(event.message || 'meSpeak: worker failed'));
+    });
+  try {
+    await within(NO_ANSWER_MS, answer());
+  } catch (err) {
+    worker.terminate();
+    throw err;
+  }
+  return {
+    speak: async (text, opts) => {
+      const reply = answer();
+      worker.postMessage({ text, opts } satisfies Ask);
+      const got = await reply;
+      if ('error' in got) throw new Error(got.error);
+      return 'wav' in got ? got.wav : null;
+    },
+    close: () => worker.terminate(),
+  };
 }

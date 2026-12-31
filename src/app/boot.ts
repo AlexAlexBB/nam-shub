@@ -16,7 +16,13 @@ import { EffectsRack } from '../audio/EffectsRack';
 import { GlitchEngine } from '../glitch/GlitchEngine';
 
 import { makeRng } from '../util/rng';
-import { keepOwnBoard, saveAutosave, shelfDamaged, startAutosave } from '../board/storage';
+import {
+  keepOwnBoard,
+  putDamagedSlotAside,
+  saveAutosave,
+  shelfDamaged,
+  startAutosave,
+} from '../board/storage';
 
 import { createBoardActions } from './actions';
 import { watchAudioContext } from './contextState';
@@ -95,6 +101,13 @@ export async function boot(
   }
   // Asked before a copy goes on the shelf, which puts a damaged one aside.
   const damaged = shelfDamaged();
+  // With a link, keepOwnBoard sees to it.
+  const lastBoard = source === 'autosave' ? putDamagedSlotAside() : 'nothing';
+  if (lastBoard === 'kept') {
+    notify('YOUR LAST BOARD CANNOT BE READ — ITS DATA IS KEPT IN THIS BROWSER');
+  } else if (lastBoard === 'no room') {
+    notify('NO ROOM TO KEEP A LAST BOARD THAT CANNOT BE READ — NOTHING WILL BE AUTOSAVED');
+  }
   let ownBoard: ReturnType<typeof keepOwnBoard> = { safe: true, name: null };
   if (source === 'share') {
     // Order matters twice. The visitor's own board is copied to the shelf before
@@ -119,7 +132,7 @@ export async function boot(
   commitTypingOnLeave();
   // Without a copy of the visitor's own board, the slot holds the only one, so
   // nothing may write there for the rest of this visit.
-  if (ownBoard.safe) {
+  if (ownBoard.safe && lastBoard !== 'no room') {
     // Once per session: the write is retried on every edit, and a quota that is
     // full stays full, so repeating this would be a permanent banner.
     let autosaveWarned = false;
@@ -276,6 +289,10 @@ export async function boot(
   document.getElementById('boot')!.hidden = true;
   const app = document.getElementById('app')!;
   app.hidden = false;
+  // The start button had the focus and has just gone, which would leave a keyboard or a screen reader
+  // at the top of the page with nothing said. The heading rather than a pad: on a pad, Space would
+  // play that pad and not the sequencer.
+  app.querySelector('h1')?.focus({ preventScroll: true });
   // Marked mounted here, where the gate goes away, not at the end of boot. A
   // failure after this point must not offer "press again to retry", because the
   // button it is talking about is no longer on screen.

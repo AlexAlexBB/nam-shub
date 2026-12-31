@@ -107,6 +107,23 @@ export function loadAutosave(): Board | null {
 }
 
 /**
+ * If the autosave slot holds text that is not a board, put a copy of it aside:
+ * it opens as a blank board, which the next edit saves over it. `no room` means
+ * storage would not take the copy, and then the slot must not be written.
+ */
+export function putDamagedSlotAside(): 'nothing' | 'kept' | 'no room' {
+  const raw = readKey(AUTOSAVE_KEY);
+  if (!raw) return 'nothing';
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) return 'nothing';
+  } catch {
+    // Not even JSON.
+  }
+  return putAside(AUTOSAVE_KEY) ? 'kept' : 'no room';
+}
+
+/**
  * Forget the autosaved board, so the next load is treated as a first visit.
  * NEW BOARD does not call this: it replaces the board and lets the autosave
  * overwrite the slot, because an empty slot reloads as a filled first-visit
@@ -317,15 +334,15 @@ export function shelfDamaged(): boolean {
 }
 
 /**
- * Copy the shelf's text to a key of its own, so that writing a new shelf does
- * not destroy boards that could still be rescued from it by hand. False when
+ * Copy what a key holds to a key of its own, so that writing over it does not
+ * destroy boards that could still be rescued from it by hand. False when
  * storage will not take the copy.
  */
-function putShelfAside(): boolean {
-  const raw = readKey(BOARDS_KEY);
+function putAside(from: string): boolean {
+  const raw = readKey(from);
   if (raw === null) return true;
   for (let n = 1; ; n++) {
-    const key = `${BOARDS_KEY}${DAMAGED}${n > 1 ? `.${n}` : ''}`;
+    const key = `${from}${DAMAGED}${n > 1 ? `.${n}` : ''}`;
     const held = readKey(key);
     if (held === raw) return true;
     if (held === null) return writeKey(key, raw);
@@ -333,7 +350,7 @@ function putShelfAside(): boolean {
 }
 
 function writeMap(map: BoardMap): boolean {
-  if (shelfDamaged() && !putShelfAside()) return false;
+  if (shelfDamaged() && !putAside(BOARDS_KEY)) return false;
   return writeKey(BOARDS_KEY, JSON.stringify(map));
 }
 

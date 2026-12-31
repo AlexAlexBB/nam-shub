@@ -253,8 +253,8 @@ export function createBoardActions(deps: ActionDeps): BoardActions {
     if (!pad.text.trim()) return;
     if (store.state.session.padRuntime[pad.id]?.rendering) return;
     // Kokoro pads wait for the model exactly as `prerenderBoard` makes them
-    // wait. Without this, pressing two of them takes both render slots for up
-    // to a minute and the rest of the board goes quiet behind them.
+    // wait. Without this, pressing two of them takes both render slots for
+    // minutes and the rest of the board goes quiet behind them.
     if (!engineReadyFor(pad)) return;
     renders.prerender([pad]); // no-op when the cache already has this exact input
   };
@@ -348,7 +348,7 @@ export function createBoardActions(deps: ActionDeps): BoardActions {
    * Renders go out one per pad, through the same readiness gate
    * `ensureRendered` and `prerenderBoard` use. The gate matters because there
    * are only two render slots, and a fill that queued an unready kokoro pad
-   * would hold one of them for up to a minute while the rest of the bank waited
+   * would hold one of them for minutes while the rest of the bank waited
    * behind it. Asking `engineReadyFor` is also what starts the model download,
    * and `warmKokoro` re-sweeps the board through `prerenderBoard` when it
    * lands, so a deferred pad renders itself without anything here remembering

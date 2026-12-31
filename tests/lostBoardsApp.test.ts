@@ -142,3 +142,30 @@ it('asks before SAVE replaces what another tab has stored since this board was l
   press(save());
   expect(shelf()).toContain('MINE AGAIN');
 });
+
+it('keeps the text of a last board it cannot read, and says so', async () => {
+  localStorage.setItem('rb.board', '[broken');
+  await openApp();
+  await until(() => page().includes('YOUR LAST BOARD CANNOT BE READ'), 'the message');
+  expect(localStorage.getItem('rb.board.damaged')).toBe('[broken');
+});
+
+it('writes nothing over a last board it cannot read when there is no room for a copy', async () => {
+  localStorage.setItem('rb.board', '[broken');
+  const real = Storage.prototype.setItem;
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+    this: Storage,
+    key: string,
+    value: string,
+  ) {
+    if (key === 'rb.board.damaged') throw new Error('QuotaExceededError');
+    real.call(this, key, value);
+  });
+  await openApp();
+  await until(() => page().includes('NO ROOM TO KEEP A LAST BOARD'), 'the message');
+  press(document.querySelectorAll('#grid button.pad')[0]);
+  type(control('TEXT'), 'NEW WORK');
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  window.dispatchEvent(new Event('pagehide'));
+  expect(localStorage.getItem('rb.board')).toBe('[broken');
+});

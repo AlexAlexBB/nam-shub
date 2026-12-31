@@ -18,9 +18,9 @@ export class EngineRegistry {
   private loading = new Map<EngineId, Promise<TTSEngine>>();
   /**
    * Engines whose load already failed this session. Kokoro is an ~80MB download
-   * behind a 60s timeout: without this, every pad that asks for it retries the
-   * whole thing, so a board with four kokoro pads on a bad connection spends
-   * four minutes downloading nothing before each one gives up in turn.
+   * that is given up on after a minute of silence: without this, every pad that
+   * asks for it retries the whole thing, so a board with four kokoro pads and no
+   * connection spends four minutes before the last one gives up.
    */
   private failed = new Set<EngineId>();
   private sam: SamEngine;

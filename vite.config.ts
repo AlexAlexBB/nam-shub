@@ -242,7 +242,8 @@ export default defineConfig({
     },
   },
   worker: {
-    format: 'es',
+    // A plain script, so that it also runs where workers cannot be modules.
+    format: 'iife',
   },
   test: {
     environment: 'jsdom',

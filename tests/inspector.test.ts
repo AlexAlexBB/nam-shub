@@ -1071,3 +1071,95 @@ describe('Inspector', () => {
     expect(el.querySelector('.insp__text')).toBeNull(); // unsubscribed
   });
 });
+
+describe('Inspector focus', () => {
+  /** A phone-width query the test can flip, since jsdom has no matchMedia. */
+  let narrow: { matches: boolean; listeners: Set<() => void> };
+  const setNarrow = (on: boolean): void => {
+    narrow.matches = on;
+    narrow.listeners.forEach((fn) => fn());
+  };
+  beforeEach(() => {
+    narrow = { matches: false, listeners: new Set() };
+    (window as any).matchMedia = () => ({
+      get matches() {
+        return narrow.matches;
+      },
+      addEventListener: (_: string, fn: () => void) => narrow.listeners.add(fn),
+      removeEventListener: (_: string, fn: () => void) => narrow.listeners.delete(fn),
+    });
+  });
+  afterEach(() => {
+    delete (window as any).matchMedia;
+  });
+
+  const choose = (id: string): void =>
+    store.set((s) => {
+      s.session.selectedPadId = id;
+    });
+  const find = (selector: string): HTMLElement => el.querySelector<HTMLElement>(selector)!;
+
+  it('opens the folded sheet when the window narrows around a field being typed in', () => {
+    // Folded, the phone layout hides the field, which drops the focus to the
+    // page, and the rest of the word plays pads.
+    mount();
+    choose('p2');
+    expect(el.classList.contains('is-open')).toBe(false);
+    find('.insp__text').focus();
+    setNarrow(true);
+    expect(el.classList.contains('is-open')).toBe(true);
+    expect(document.activeElement).toBe(find('.insp__text'));
+  });
+
+  it('leaves the sheet folded when the window narrows with the focus elsewhere', () => {
+    mount();
+    choose('p2');
+    setNarrow(true);
+    expect(el.classList.contains('is-open')).toBe(false);
+  });
+
+  it('stops listening to the width once destroyed', () => {
+    const insp = mount();
+    expect(narrow.listeners.size).toBe(1);
+    insp.destroy();
+    expect(narrow.listeners.size).toBe(0);
+  });
+
+  it('puts the focus on the pad name when a key moves the selection', () => {
+    // Never on the same button of the next pad: it would answer Space, which
+    // the player means for the sequencer, and Space twice on CLEAR erases.
+    mount();
+    choose('p2');
+    for (const button of ['.insp__clear', '.insp__sheet-toggle', 'input[type="range"]']) {
+      find(button).focus();
+      choose(store.state.session.selectedPadId === 'p2' ? 'p3' : 'p2');
+      expect(document.activeElement).toBe(find('.insp__id'));
+    }
+  });
+
+  it('shows a loop switched by a key while the LOOP button has the focus', () => {
+    mount();
+    choose('p2');
+    const loop = [...el.querySelectorAll<HTMLElement>('button, input')].find((c) =>
+      /^LOOP$/.test((c.getAttribute('aria-label') ?? c.textContent ?? '').trim()),
+    )!;
+    const shown = (): unknown =>
+      loop instanceof HTMLInputElement
+        ? loop.checked
+        : loop.getAttribute('aria-pressed') === 'true';
+    loop.focus();
+    expect(shown()).toBe(false);
+    store.set((s) => {
+      s.board.pads[2].loop.enabled = true;
+    });
+    expect(shown()).toBe(true);
+    expect(document.activeElement).toBe(loop);
+  });
+
+  it('does not take the focus when it was not in the editor', () => {
+    mount();
+    choose('p2');
+    choose('p3');
+    expect(document.activeElement).toBe(document.body);
+  });
+});

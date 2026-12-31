@@ -31,14 +31,11 @@ function mockCtx(): AudioContext {
 
 /** An engine that behaves as if `load()` had succeeded, with a stub meSpeak. */
 function readyEngine() {
-  const speak = vi.fn((_text: string, _opts: { variant?: string }) =>
+  const speak = vi.fn(async (_text: string, _opts: { variant?: string }) =>
     encodeWavBuffer(new Float32Array([0.1, -0.2, 0.3, 0.4]), 22050),
   );
-  const engine = new MespeakEngine(mockCtx());
-  Object.assign(engine as unknown as Record<string, unknown>, {
-    meSpeak: { speak },
-    ready: true,
-  });
+  const engine = new MespeakEngine(mockCtx(), async () => ({ speak, close: () => {} }));
+  engine.ready = true;
   return { engine, speak };
 }
 

@@ -27,7 +27,7 @@ export function createEngineRegistry(
     'kokoro',
     async (ctx) =>
       new (await import('../tts/KokoroEngine')).KokoroEngine(ctx, (message) => {
-        // Through the strip as well as the boot line: the model can take a minute
+        // Through the strip as well as the boot line: the model can take minutes
         // to arrive, and by then `#boot-status` has gone away with the boot gate,
         // leaving the user watching a pad that looks broken rather than busy.
         status(message);

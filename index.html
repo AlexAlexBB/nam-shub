@@ -47,8 +47,9 @@
     </div>
     <div id="app" class="app" hidden>
       <!-- The boot gate's h1 goes away with the gate, and a document with no
-           heading gives a screen reader nothing to land on. -->
-      <h1 class="sr-only">NAM-SHUB — incantation and utterance control grid</h1>
+           heading gives a screen reader nothing to land on. src/app/boot.ts moves
+           the focus here, because the button that had it has just gone. -->
+      <h1 class="sr-only" tabindex="-1">NAM-SHUB — incantation and utterance control grid</h1>
       <header id="transport-bar" class="app__transport"></header>
       <main class="app__main">
         <section id="grid" class="app__grid" aria-label="Pad grid"></section>

@@ -21,7 +21,7 @@ const DEFAULT_DEBOUNCE_MS = 500;
 
 /**
  * Render concurrency. Boot prerenders every non-empty pad, and a full board
- * would otherwise start 64 synths at once; meSpeak and SAM block the main
+ * would otherwise start 64 synths at once; SAM blocks the main
  * thread, so that would stall the UI right when the user first sees it.
  */
 export const MAX_CONCURRENT_RENDERS = 2;

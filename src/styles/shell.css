@@ -285,6 +285,13 @@
     max-height: var(--insp-strip-h);
     overflow: hidden;
   }
+  /* Clipped is only hidden from the eye. Without this, Tab and a screen reader still walk through
+     every field of the folded editor. No delay for the slide: with one, Firefox left the fields
+     reachable after the second fold. */
+  .app__inspector.is-selected:not(.is-open)
+    :is(.insp > :not(.insp__headblock), .insp__headblock > :not(.insp__head)) {
+    visibility: hidden;
+  }
 
   .app__fx {
     max-height: 62dvh;

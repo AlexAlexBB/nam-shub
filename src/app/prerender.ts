@@ -56,7 +56,7 @@ export function createPrerenderer(deps: PrerenderDeps): {
   /**
    * Warm the cache: the bank on screen first, then everything else. Kokoro pads
    * are held back until the model reports in; two of them would otherwise
-   * occupy both render slots for up to a minute while the visible bank waits.
+   * occupy both render slots for minutes while the visible bank waits.
    */
   const prerenderBoard = (): void => {
     const pads = store.state.board.pads;

@@ -40,15 +40,24 @@ export function startClock(onTick: () => void, tickMs = 25): RunningClock {
       `onmessage=e=>{if(e.data==='stop'){clearInterval(id);close();}};`;
     const url = URL.createObjectURL(new Blob([src], { type: 'application/javascript' }));
     const w = new Worker(url);
-    // The worker holds its own copy of the script from here; keeping the URL
-    // alive for the life of the page just leaks the blob.
-    URL.revokeObjectURL(url);
-    w.onmessage = onTick;
+    // Once it ticks, the worker holds its own copy of the script, and keeping
+    // the URL for the life of the page just leaks the blob. No sooner: Safari
+    // reads the URL after the constructor returns, and finds nothing there.
+    let held = true;
+    const release = (): void => {
+      if (held) URL.revokeObjectURL(url);
+      held = false;
+    };
+    w.onmessage = () => {
+      release();
+      onTick();
+    };
 
     let worker: Worker | null = w;
     // A worker that fails after construction would otherwise stop the clock
     // silently: no ticks, no error, every loop and step gone.
     w.onerror = () => {
+      release();
       if (worker) {
         worker.terminate();
         worker = null;
@@ -59,6 +68,7 @@ export function startClock(onTick: () => void, tickMs = 25): RunningClock {
     return {
       stop: () => {
         stopped = true;
+        release();
         if (worker) {
           worker.postMessage('stop');
           worker.terminate();

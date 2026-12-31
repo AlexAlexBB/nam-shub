@@ -39,7 +39,13 @@ import { normalizeForEspeak } from './normalize';
 const MODEL_ID = 'onnx-community/Kokoro-82M-v1.0-ONNX';
 const DTYPE = 'q8' as const;
 const DEFAULT_VOICE = 'af_heart';
-const MODEL_LOAD_TIMEOUT_MS = 60_000; // give up on a hung download and fall back to SAM
+/** With nothing new for this long, the download has stopped: fall back to SAM. */
+const MODEL_STALL_MS = 60_000;
+/**
+ * The same once the model is here. The 21 MB runtime then loads and starts up
+ * without reporting anything.
+ */
+const MODEL_START_MS = 10 * 60_000;
 
 // A small subset of the 28 voices kokoro-js ships (af_/am_/bf_/bm_).
 const VOICES = ['af_heart', 'af_bella', 'am_michael', 'bf_emma', 'bm_george'] as const;
@@ -96,24 +102,34 @@ export class KokoroEngine implements TTSEngine {
       // overwrites the CDN default that the import above installed.
       env.wasmPaths = ortRuntimeUrl();
 
+      // Give up on a download that has stopped, rather than leave the engine
+      // pending forever (kokoro-js has no abort signal). Each piece that arrives
+      // starts the wait again, so a slow connection gets as long as it needs.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let settled = false;
+      let patience = MODEL_STALL_MS;
+      let giveUp: () => void = () => {};
+      const stalled = new Promise<never>((_, reject) => {
+        giveUp = () => reject(new Error('model download stopped'));
+      });
+      const waitAgain = (): void => {
+        clearTimeout(timer);
+        if (!settled) timer = setTimeout(giveUp, patience);
+      };
+      waitAgain();
       const fetchModel = KokoroTTS.from_pretrained(MODEL_ID, {
         dtype: DTYPE,
         progress_callback: (info: unknown) => {
-          this.onProgress?.(formatProgress(info as KokoroProgressInfo));
+          const news = info as KokoroProgressInfo;
+          if (news.status === 'done' && news.file?.endsWith('.onnx')) patience = MODEL_START_MS;
+          waitAgain();
+          this.onProgress?.(formatProgress(news));
         },
       });
-      // Bound the download: a hung CDN connection degrades to SAM rather than
-      // leaving the engine pending forever (kokoro-js has no abort signal).
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const timeout = new Promise<never>((_, reject) => {
-        timer = setTimeout(
-          () => reject(new Error('model download timed out')),
-          MODEL_LOAD_TIMEOUT_MS,
-        );
+      const tts = await Promise.race([fetchModel, stalled]).finally(() => {
+        settled = true;
+        clearTimeout(timer);
       });
-      // Cleared either way, so a model that arrives in five seconds does not
-      // leave a minute-long timer holding this closure alive.
-      const tts = await Promise.race([fetchModel, timeout]).finally(() => clearTimeout(timer));
 
       this.tts = tts as unknown as {
         generate(text: string, opts: { voice: string }): Promise<KokoroRawAudio>;

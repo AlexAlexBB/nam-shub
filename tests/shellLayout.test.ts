@@ -313,4 +313,14 @@ describe('shell layout — the rack and the drawer share the bottom', () => {
     const BODY_PAD = 9.6; // .seq__body's own 0.6rem, already lifting the list
     expect(px(value(lanes, 'padding-bottom'), 0)).toBeGreaterThanOrEqual(stripTop - BODY_PAD);
   });
+
+  it('keeps the folded pad editor out of reach of Tab and a screen reader', () => {
+    // Clipping hides the editor from the eye alone: its fields could still be
+    // tabbed or swiped to, with nothing on screen to show for it.
+    const folded = decls(
+      phone.replace(/\s+/g, ' '),
+      '.app__inspector.is-selected:not(.is-open) :is(.insp > :not(.insp__headblock), .insp__headblock > :not(.insp__head))',
+    );
+    expect(value(folded, 'visibility')).toBe('hidden');
+  });
 });

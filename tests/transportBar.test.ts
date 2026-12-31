@@ -1489,6 +1489,22 @@ describe('BOARD — NEW BOARD and DELETE', () => {
       expect(saveBtn().textContent).toBe('SAVE');
     });
 
+    it.each([
+      ['SAVE', '.tb__save'],
+      ['NEW BOARD', '.tb__new'],
+      ['RANDOMIZE', '.tb__randomize'],
+      ['POPULATE', '.tb__populate'],
+    ])('stands an armed %s down when an import swaps the board', (_name, selector) => {
+      const btn = el.querySelector<HTMLButtonElement>(selector)!;
+      if (selector === '.tb__save') saveBtn().click();
+      const label = btn.textContent;
+      if (selector === '.tb__save') swapBoard();
+      btn.click();
+      expect(btn.textContent).toBe('SURE?');
+      swapBoard('IMPORTED');
+      expect(btn.textContent).toBe(label);
+    });
+
     it('does not ask when a board is saved again under its own name', () => {
       field().value = 'SONG A';
       saveBtn().click();

@@ -193,7 +193,10 @@ export class SeqDrawer {
   private onKeyDown = (e: KeyboardEvent): void => {
     if (e.key !== 'Escape' || !this.store.state.session.seqDrawerOpen) return;
     if (this.store.state.session.fxOpen || e.defaultPrevented) return;
-    if (!this.root.contains(this.root.ownerDocument.activeElement)) return;
+    const active = this.root.ownerDocument.activeElement;
+    if (!active || !this.root.contains(active)) return;
+    // Places the focus only rests, so whoever is there is playing rather than working in the drawer.
+    if (active.matches('.seq, .seq__lane-code, .seq__empty')) return;
     this.store.set((s) => {
       s.session.seqDrawerOpen = false;
     });
@@ -241,6 +244,10 @@ export class SeqDrawer {
   private build(): void {
     this.root = document.createElement('div');
     this.root.className = 'seq';
+    // Able to take the focus when it shuts (see `rebuild`), so it needs a name.
+    this.root.tabIndex = -1;
+    this.root.setAttribute('role', 'group');
+    this.root.setAttribute('aria-label', 'Sequencer');
 
     const handle = document.createElement('button');
     handle.type = 'button';
@@ -418,6 +425,9 @@ export class SeqDrawer {
 
   private rebuild(): void {
     const open = this.store.state.session.seqDrawerOpen;
+    // Shut around the focus by Alt+S, the drawer itself takes it. The handle would answer Space,
+    // meant for the sequencer, by opening the drawer again.
+    if (!open && this.body.contains(this.root.ownerDocument.activeElement)) this.root.focus();
     this.root.classList.toggle('seq--open', open);
     this.body.hidden = !open;
     this.handle.setAttribute('aria-expanded', String(open));
@@ -513,6 +523,19 @@ export class SeqDrawer {
     return ruler;
   }
 
+  /**
+   * Focus the name of the lane now at `at`, or the nearest there is. A name and
+   * not a control: the next × would empty the pattern under a held Enter, and
+   * ADD LANE would answer the pad keys by adding a lane.
+   */
+  private focusLaneName(at: number): void {
+    const names = this.laneList.querySelectorAll<HTMLElement>('.seq__lane-code, .seq__empty');
+    const name = names[Math.min(at, names.length - 1)];
+    if (!name) return;
+    name.tabIndex = -1;
+    name.focus();
+  }
+
   private buildLane(padId: PadId): HTMLElement {
     const pad = this.padOf(padId);
     const code = padLabel(padId);
@@ -537,7 +560,13 @@ export class SeqDrawer {
     remove.textContent = '×';
     remove.title = `Remove lane ${code}`;
     remove.setAttribute('aria-label', `Remove lane ${code}`);
-    remove.addEventListener('click', () => this.actions.removeLane(padId));
+    remove.addEventListener('click', (e) => {
+      const at = [...this.laneList.querySelectorAll('.seq__lane-remove')].indexOf(remove);
+      this.actions.removeLane(padId);
+      // The button went with its lane. Only a keyboard player (`detail` counts a mouse's presses)
+      // needs a place to carry on from.
+      if (e.detail === 0 && !remove.isConnected) this.focusLaneName(at);
+    });
 
     head.append(codeEl, nameEl, remove);
 

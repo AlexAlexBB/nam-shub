@@ -542,6 +542,97 @@ describe('SeqDrawer', () => {
     document.removeEventListener('keydown', global);
   });
 
+  it('takes the focus itself when Alt+S closes it around a step', () => {
+    // Not the handle, as Escape does: Space, meant for the sequencer, would
+    // reopen the drawer.
+    openWithLane(2, 16, 'hey');
+    mount();
+    cells()[0].focus();
+    shut();
+    const drawer = el.querySelector('.seq');
+    expect(document.activeElement).toBe(drawer);
+
+    // And Escape is still the panic key from there once it is open again.
+    store.set((s) => {
+      s.session.seqDrawerOpen = true;
+    });
+    expect(document.activeElement).toBe(drawer);
+    esc();
+    expect(store.state.session.seqDrawerOpen).toBe(true);
+  });
+
+  it('leaves the focus alone when the drawer closes with it elsewhere', () => {
+    openWithLane(2, 16, 'hey');
+    mount();
+    const outside = document.getElementById('outside') as HTMLElement;
+    outside.focus();
+    shut();
+    expect(document.activeElement).toBe(outside);
+  });
+
+  it('moves the focus to the next lane name when a lane is removed from the keyboard', () => {
+    // Not to a control: the next × would empty the pattern under a held Enter,
+    // and ADD LANE would answer the pad keys by adding a lane.
+    for (const n of [2, 3, 4]) openWithLane(n, 16, 'hey');
+    actions.removeLane = (id: string) =>
+      store.set((s) => {
+        delete s.board.pattern.rows[id];
+      });
+    mount();
+    const removeAt = (i: number): void => {
+      const remove = el.querySelectorAll<HTMLElement>('.seq__lane-remove')[i];
+      remove.focus();
+      remove.click();
+    };
+    const codes = (): HTMLElement[] => [...el.querySelectorAll<HTMLElement>('.seq__lane-code')];
+    removeAt(0);
+    expect(document.activeElement).toBe(codes()[0]);
+    removeAt(1); // the last lane: back to the one before it
+    expect(codes().length).toBe(1);
+    expect(document.activeElement).toBe(codes()[0]);
+    removeAt(0);
+    expect(document.activeElement).toBe(el.querySelector('.seq__empty'));
+  });
+
+  it('leaves Escape as the panic key after a lane is removed from the keyboard', () => {
+    // The focus only rests on the lane name, maybe for minutes of playing.
+    for (const n of [2, 3]) openWithLane(n, 16, 'hey');
+    actions.removeLane = (id: string) =>
+      store.set((s) => {
+        delete s.board.pattern.rows[id];
+      });
+    mount();
+    const global = vi.fn();
+    document.addEventListener('keydown', global);
+    for (const [presses, resting] of [
+      [1, '.seq__lane-code'],
+      [2, '.seq__empty'],
+    ] as const) {
+      const remove = el.querySelector<HTMLElement>('.seq__lane-remove')!;
+      remove.focus();
+      remove.click();
+      expect(document.activeElement).toBe(el.querySelector(resting));
+      esc();
+      expect(store.state.session.seqDrawerOpen).toBe(true);
+      expect(global).toHaveBeenCalledTimes(presses);
+    }
+    document.removeEventListener('keydown', global);
+  });
+
+  it('leaves the keys to the instrument when a lane is removed with the mouse', () => {
+    // A focused select would swallow Space and every pad key.
+    openWithLane(2, 16, 'hey');
+    actions.removeLane = (id: string) =>
+      store.set((s) => {
+        delete s.board.pattern.rows[id];
+      });
+    mount();
+    const remove = el.querySelector<HTMLElement>('.seq__lane-remove')!;
+    remove.focus();
+    remove.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    expect(document.activeElement).toBe(document.body);
+  });
+
   it('Escape from outside the drawer panics instead of closing it', () => {
     // The drawer opens with the app now, so a globally swallowed Escape would
     // leave a fresh session with no panic key at all. It answers

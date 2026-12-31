@@ -486,3 +486,22 @@ describe('a shared board arriving over your own', () => {
     expect(storage.keepOwnBoard(await shared())).toEqual({ safe: false, name: null });
   });
 });
+
+describe('a damaged autosave slot', () => {
+  it('is put aside before anything is written over it', async () => {
+    localStorage.setItem('rb.board', '{"version":1,"name":"MI');
+    const { storage, write } = await tab();
+    expect(storage.putDamagedSlotAside()).toBe('kept');
+    write('NEW WORK');
+    vi.advanceTimersByTime(300);
+    expect(slot()).toContain('NEW WORK');
+    expect(localStorage.getItem('rb.board.damaged')).toBe('{"version":1,"name":"MI');
+  });
+
+  it.each(['', '{"version":1}'])('is not seen in %j', async (text) => {
+    if (text) localStorage.setItem('rb.board', text);
+    const { storage } = await tab();
+    expect(storage.putDamagedSlotAside()).toBe('nothing');
+    expect(localStorage.getItem('rb.board.damaged')).toBeNull();
+  });
+});
